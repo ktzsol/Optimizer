@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ethernet-settings"
+description = "Enables the ethernet_settings command without any pre-configured scope."
+commands.allow = ["ethernet_settings"]
+
+[[permission]]
+identifier = "deny-ethernet-settings"
+description = "Denies the ethernet_settings command without any pre-configured scope."
+commands.deny = ["ethernet_settings"]

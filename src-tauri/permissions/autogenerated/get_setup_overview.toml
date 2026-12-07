@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-setup-overview"
+description = "Enables the get_setup_overview command without any pre-configured scope."
+commands.allow = ["get_setup_overview"]
+
+[[permission]]
+identifier = "deny-get-setup-overview"
+description = "Denies the get_setup_overview command without any pre-configured scope."
+commands.deny = ["get_setup_overview"]

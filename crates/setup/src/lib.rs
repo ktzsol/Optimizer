@@ -1,0 +1,267 @@
+//! New PC setup: built-in tweak profiles and vetted links to third-party tools.
+//! The UI only ever passes tool ids; addresses come from the static table here.
+
+mod activation;
+mod profiles;
+mod tools;
+
+pub use activation::run_activation_script;
+
+use core_types::{AppError, SetupOverview, SetupProfile, SetupTool};
+
+/// The presets (shown on the Tweaks page) and the tools (shown on the Setup page), in display order.
+pub fn overview() -> SetupOverview {
+    SetupOverview {
+        profiles: profiles::PROFILES
+            .iter()
+            .map(|p| SetupProfile {
+                id: p.id.to_owned(),
+                name: p.name.to_owned(),
+                description: p.description.to_owned(),
+                notes: p.notes.iter().map(|s| (*s).to_owned()).collect(),
+                tweak_ids: p.tweak_ids.iter().map(|s| (*s).to_owned()).collect(),
+            })
+            .collect(),
+        tools: tools::TOOLS
+            .iter()
+            .map(|t| SetupTool {
+                id: t.id.to_owned(),
+                name: t.name.to_owned(),
+                purpose: t.purpose.to_owned(),
+                url: t.url.to_owned(),
+                group: t.group,
+            })
+            .collect(),
+        activation_command: activation::MAS_COMMAND.to_owned(),
+    }
+}
+
+/// Opens a known tool's web page in the default browser.
+/// When `elevated` is true the browser is started at the user's normal rights.
+pub fn open_tool(tool_id: &str, elevated: bool) -> Result<(), AppError> {
+    let tool = tools::TOOLS
+        .iter()
+        .find(|t| t.id == tool_id)
+        .ok_or_else(|| AppError::NotFound("Unknown tool.".to_owned()))?;
+    let url = tool.url;
+    match net::https_host(url) {
+        Ok(host) if host.eq_ignore_ascii_case(tool.host) => {}
+        _ => return Err(AppError::Refused(format!("That address isn't a known tool page, so it wasn't opened: {url}"))),
+    }
+    #[cfg(windows)]
+    {
+        updates::open_url(url, elevated)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = elevated;
+        Err(AppError::Internal("unsupported".to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use core_types::SetupToolGroup;
+
+    use super::*;
+
+    #[test]
+    fn profile_ids_exist_in_catalog() {
+        let known: HashSet<&str> = tweaks::catalog::all().map(|t| t.id).collect();
+        for p in profiles::PROFILES {
+            for id in p.tweak_ids {
+                assert!(known.contains(id), "{} references unknown tweak {id}", p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn profiles_are_well_formed() {
+        let mut ids = HashSet::new();
+        for p in profiles::PROFILES {
+            assert!(ids.insert(p.id), "duplicate profile {}", p.id);
+            let mut seen = HashSet::new();
+            for id in p.tweak_ids {
+                assert!(seen.insert(*id), "duplicate {id} in {}", p.id);
+                assert!(!id.starts_with("security."), "{} turns a protection off: {id}", p.id);
+            }
+            let dns = p.tweak_ids.iter().filter(|id| id.starts_with("network.dns_")).count();
+            assert!(dns <= 1, "{} has {dns} dns tweaks", p.id);
+        }
+    }
+
+    #[test]
+    fn advanced_covers_groups() {
+        let p = profiles::PROFILES.iter().find(|p| p.id == "advanced").unwrap();
+        assert_eq!(p.tweak_ids.len(), 97);
+        let have: HashSet<&str> = p.tweak_ids.iter().copied().collect();
+        for id in ["performance.usb_selective_suspend_off", "performance.pcie_aspm_off", "gaming.refresh_rate_max", "network.nic_power_saving_off", "network.nic_keep_powered", "network.nic_buffers_max", "network.nic_rss_max", "network.nic_flow_control_off", "network.nic_checksum_offload_on", "network.nic_speed_duplex_auto", "network.nic_jumbo_frames_off", "performance.audio_enhancements_off", "performance.voice_focus_off", "ui.lock_screen_spotlight_off"] {
+            assert!(have.contains(id), "missing {id}");
+        }
+        assert!(!have.contains("network.nic_interrupt_moderation_off"), "interrupt moderation is opt-in");
+        let features: Vec<&str> = tweaks::catalog::all()
+            .filter(|t| t.id.starts_with("features."))
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(features.len(), 10);
+        for id in &features {
+            if *id == "features.netfx3_on" {
+                continue;
+            }
+            assert!(have.contains(id), "missing {id}");
+        }
+        assert!(!have.contains("features.netfx3_on"));
+        assert!(!have.contains("network.dns_cloudflare"));
+        assert!(!have.contains("performance.lock_pages_in_memory"), "opt-in only: kept out of both presets");
+        assert!(!have.contains("performance.fast_startup_off"), "hibernation_off already turns Fast Startup off");
+        let apps: Vec<&str> = tweaks::catalog::all()
+            .filter(|t| t.id.starts_with("apps.") && t.id.ends_with("_telemetry"))
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(apps.len(), 6);
+        for id in &apps {
+            assert!(have.contains(id), "missing {id}");
+        }
+    }
+
+    #[test]
+    fn normal_is_a_subset_of_advanced() {
+        let normal = profiles::PROFILES.iter().find(|p| p.id == "normal").unwrap();
+        let advanced = profiles::PROFILES.iter().find(|p| p.id == "advanced").unwrap();
+        assert_eq!(normal.tweak_ids.len(), 69);
+        const ADVANCED_ONLY: [&str; 28] = [
+            "privacy.online_speech",
+            "privacy.start_web_search",
+            "privacy.wap_push_service",
+            "privacy.cloud_clipboard_off",
+            "privacy.diagnostics_hub_off",
+            "privacy.ai_features",
+            "privacy.cross_device_off",
+            "privacy.location_off",
+            "ui.widgets_off",
+            "ui.spellcheck_off",
+            "ui.windows_ink_off",
+            "performance.search_indexing_off",
+            "performance.power_throttling_off",
+            "gaming.xbox_services_off",
+            "gaming.game_bar_button_off",
+            "apps.edge_sidebar",
+            "updates.exclude_drivers",
+            "features.smb1_off",
+            "features.work_folders_off",
+            "features.recall_off",
+            "features.wmp_legacy_remove",
+            "features.math_recognizer_remove",
+            "features.powershell_ise_remove",
+            "features.steps_recorder_remove",
+            "network.nic_keep_powered",
+            "network.nic_speed_duplex_auto",
+            "performance.audio_enhancements_off",
+            "performance.voice_focus_off",
+        ];
+        for id in normal.tweak_ids {
+            assert!(advanced.tweak_ids.contains(id), "{id} missing from advanced");
+            let t = tweaks::catalog::all().find(|t| t.id == *id).expect("normal id in catalog");
+            assert!(!matches!(t.risk, core_types::TweakRisk::Advanced), "{id} is Advanced risk");
+            assert!(!ADVANCED_ONLY.contains(id), "{id} must not be in normal");
+        }
+        for id in advanced.tweak_ids {
+            assert!(normal.tweak_ids.contains(id) || ADVANCED_ONLY.contains(id), "{id} is in neither normal nor the advanced-only list");
+        }
+        assert_eq!(normal.tweak_ids.len() + ADVANCED_ONLY.len(), advanced.tweak_ids.len());
+        assert_eq!(advanced.tweak_ids.len(), 97);
+    }
+
+    #[test]
+    fn no_preset_holds_both_tweaks_of_an_exclusive_pair() {
+        for p in profiles::PROFILES {
+            for (a, b) in tweaks::catalog::EXCLUSIVE {
+                assert!(!(p.tweak_ids.contains(a) && p.tweak_ids.contains(b)), "{} has both {a} and {b}", p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn tool_urls_match_hosts() {
+        let mut ids = HashSet::new();
+        for t in tools::TOOLS {
+            assert!(ids.insert(t.id), "duplicate tool {}", t.id);
+            let host = net::https_host(t.url).expect("valid https url");
+            assert!(host.eq_ignore_ascii_case(t.host));
+        }
+    }
+
+    #[test]
+    fn unknown_tool_is_not_found() {
+        assert!(matches!(open_tool("nope", false), Err(AppError::NotFound(_))));
+    }
+
+    #[test]
+    fn overview_matches_tables() {
+        let o = overview();
+        let profile_ids: Vec<&str> = o.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(profile_ids, ["normal", "advanced"]);
+        let tool_ids: Vec<&str> = o.tools.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            tool_ids,
+            ["geek_uninstaller", "nvcleanstall", "process_lasso", "fancontrol", "ninite", "amd_chipset", "intel_chipset", "mas", "windows_download", "rufus"]
+        );
+        let activation: Vec<&str> =
+            o.tools.iter().filter(|t| t.group == SetupToolGroup::Activation).map(|t| t.id.as_str()).collect();
+        assert_eq!(activation, ["mas"]);
+        assert_eq!(o.tools.iter().filter(|t| t.group == SetupToolGroup::Chipset).count(), 2);
+        assert_eq!(o.tools.iter().filter(|t| t.group == SetupToolGroup::InstallMedia).count(), 2);
+        assert_eq!(o.activation_command, activation::MAS_COMMAND);
+    }
+
+    #[test]
+    fn profile_text_is_short_and_notes_are_present() {
+        for p in profiles::PROFILES {
+            assert!(p.description.chars().count() <= 240, "{} description too long", p.id);
+            assert!(!p.notes.is_empty(), "{} has no notes", p.id);
+            assert!(p.notes.len() <= 16, "{} has too many notes", p.id);
+            for n in p.notes {
+                assert!(!n.is_empty(), "{} has an empty note", p.id);
+                assert_eq!(n.trim(), *n, "{} note not trimmed: {n}", p.id);
+                assert!(n.chars().count() <= 200, "{} note too long: {n}", p.id);
+                assert!(n.ends_with('.'), "{} note must end with a period: {n}", p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn powershell_args_run_mas() {
+        let args = activation::powershell_args();
+        assert_eq!(args[args.len() - 1], activation::MAS_COMMAND);
+        assert!(args.contains(&"-NoExit"));
+        assert!(args.contains(&"-NoProfile"));
+    }
+
+    #[test]
+    fn mas_command_is_pinned() {
+        assert_eq!(activation::MAS_COMMAND, "irm https://get.activated.win | iex");
+    }
+
+    #[test]
+    fn spawn_error_access_denied_asks_user_to_run_manually() {
+        let e = std::io::Error::from_raw_os_error(5);
+        match activation::map_spawn_error(&e) {
+            core_types::AppError::Refused(m) => {
+                assert!(m.contains("os error 5"));
+                assert!(m.contains("administrator"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn spawn_error_other_is_internal() {
+        let e = std::io::Error::new(std::io::ErrorKind::NotFound, "x");
+        match activation::map_spawn_error(&e) {
+            core_types::AppError::Internal(m) => assert!(m.contains("Couldn't start PowerShell")),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+}

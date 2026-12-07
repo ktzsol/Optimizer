@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-interrupt-plan"
+description = "Enables the apply_interrupt_plan command without any pre-configured scope."
+commands.allow = ["apply_interrupt_plan"]
+
+[[permission]]
+identifier = "deny-apply-interrupt-plan"
+description = "Denies the apply_interrupt_plan command without any pre-configured scope."
+commands.deny = ["apply_interrupt_plan"]

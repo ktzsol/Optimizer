@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-specs"
+description = "Enables the system_specs command without any pre-configured scope."
+commands.allow = ["system_specs"]
+
+[[permission]]
+identifier = "deny-system-specs"
+description = "Denies the system_specs command without any pre-configured scope."
+commands.deny = ["system_specs"]

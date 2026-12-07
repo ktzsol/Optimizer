@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-revert-all-tweaks"
+description = "Enables the plan_revert_all_tweaks command without any pre-configured scope."
+commands.allow = ["plan_revert_all_tweaks"]
+
+[[permission]]
+identifier = "deny-plan-revert-all-tweaks"
+description = "Denies the plan_revert_all_tweaks command without any pre-configured scope."
+commands.deny = ["plan_revert_all_tweaks"]

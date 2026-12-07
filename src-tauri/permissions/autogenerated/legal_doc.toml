@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-legal-doc"
+description = "Enables the legal_doc command without any pre-configured scope."
+commands.allow = ["legal_doc"]
+
+[[permission]]
+identifier = "deny-legal-doc"
+description = "Denies the legal_doc command without any pre-configured scope."
+commands.deny = ["legal_doc"]

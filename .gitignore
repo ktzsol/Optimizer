@@ -1,0 +1,9 @@
+/target
+node_modules
+dist
+dist-ssr
+*.log
+*.local
+.vscode/*
+!.vscode/extensions.json
+.idea

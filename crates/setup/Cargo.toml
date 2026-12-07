@@ -1,0 +1,21 @@
+[package]
+name = "setup"
+description = "New PC setup checklist: built-in tweak profiles and links to third-party tools"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types = { path = "../core-types" }
+net = { path = "../net" }
+
+[target.'cfg(windows)'.dependencies]
+updates = { path = "../updates" }
+
+[dev-dependencies]
+tweaks = { path = "../tweaks" }

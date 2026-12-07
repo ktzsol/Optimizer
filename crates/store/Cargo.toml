@@ -1,0 +1,15 @@
+[package]
+name = "store"
+description = "SQLite persistence for scan history and the action journal"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Only one libsqlite3-sys may exist in the build; keep SQLite access in this crate.
+rusqlite = { version = "0.41", features = ["bundled"] }

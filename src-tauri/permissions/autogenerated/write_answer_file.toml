@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-answer-file"
+description = "Enables the write_answer_file command without any pre-configured scope."
+commands.allow = ["write_answer_file"]
+
+[[permission]]
+identifier = "deny-write-answer-file"
+description = "Denies the write_answer_file command without any pre-configured scope."
+commands.deny = ["write_answer_file"]

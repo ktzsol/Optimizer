@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scan-startup"
+description = "Enables the scan_startup command without any pre-configured scope."
+commands.allow = ["scan_startup"]
+
+[[permission]]
+identifier = "deny-scan-startup"
+description = "Denies the scan_startup command without any pre-configured scope."
+commands.deny = ["scan_startup"]

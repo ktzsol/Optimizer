@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-interrupt-history"
+description = "Enables the interrupt_history command without any pre-configured scope."
+commands.allow = ["interrupt_history"]
+
+[[permission]]
+identifier = "deny-interrupt-history"
+description = "Denies the interrupt_history command without any pre-configured scope."
+commands.deny = ["interrupt_history"]

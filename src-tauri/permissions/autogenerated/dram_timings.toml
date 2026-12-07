@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dram-timings"
+description = "Enables the dram_timings command without any pre-configured scope."
+commands.allow = ["dram_timings"]
+
+[[permission]]
+identifier = "deny-dram-timings"
+description = "Denies the dram_timings command without any pre-configured scope."
+commands.deny = ["dram_timings"]

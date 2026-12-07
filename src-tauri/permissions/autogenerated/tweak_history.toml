@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tweak-history"
+description = "Enables the tweak_history command without any pre-configured scope."
+commands.allow = ["tweak_history"]
+
+[[permission]]
+identifier = "deny-tweak-history"
+description = "Denies the tweak_history command without any pre-configured scope."
+commands.deny = ["tweak_history"]

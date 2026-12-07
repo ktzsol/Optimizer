@@ -1,0 +1,89 @@
+Optimizer End User License Agreement
+
+Copyright (c) 2026 ktzsol. All rights reserved.
+
+Please read this agreement carefully. By installing or using Optimizer
+(the "Software") you agree to its terms. If you do not agree, do not
+install or use the Software.
+
+1. GRANT
+
+The publisher grants you a non-exclusive, non-transferable, revocable
+license to install and use the Software free of charge, for personal or
+internal business use, on devices that you own or administer. No fee is
+charged for this license.
+
+2. OWNERSHIP
+
+The Software is proprietary and closed source. The copyright holder
+retains all rights, title and interest in the Software. This agreement
+does not grant you any license to the source code, and no rights are
+granted other than those stated here.
+
+3. RESTRICTIONS
+
+You may not: (a) sell, rent, lease, or sublicense the Software; (b)
+redistribute modified copies of the Software; (c) reverse engineer,
+decompile, or disassemble the Software, except to the extent that
+applicable law expressly permits this despite this restriction; or (d)
+remove or alter any copyright or other notices in the Software.
+
+4. SYSTEM CHANGES
+
+The Software changes Windows settings on your device. These changes can
+include the registry, services, scheduled tasks, Windows features, power
+plans, DNS settings, startup entries, and files that you ask it to
+delete. The Software records original values and offers to revert its
+changes, but you are responsible for keeping your own backups and system
+restore points. Some changes may affect the stability or security of your
+device, or the warranty or support you receive for it.
+
+5. THIRD-PARTY CONTENT AND LINKS
+
+Third-party components included in the Software are licensed under their
+own terms; see THIRD_PARTY_LICENSES.md and THIRD_PARTY_NOTICES.md. The
+Software contains links to, and can download or start, third-party sites
+and tools, including the optional Windows and Office activation script
+from the Microsoft Activation Scripts project. These are provided as a
+convenience only. The publisher does not control or endorse them. You are
+solely responsible for complying with the license terms of Microsoft and
+of other vendors, and for holding valid licenses for the software you use.
+
+6. NO AFFILIATION
+
+The Software is not affiliated with, endorsed by, or sponsored by
+Microsoft, NVIDIA, AMD, Intel or Google, or any other
+hardware or software vendor named in the Software. All such names are
+trademarks of their respective owners.
+
+7. PRIVACY
+
+See PRIVACY.md, which is shipped with the Software.
+
+8. NO WARRANTY
+
+TO THE EXTENT PERMITTED BY LAW, THE SOFTWARE IS PROVIDED "AS IS" AND "AS
+AVAILABLE", WITHOUT WARRANTY OF ANY KIND. THE PUBLISHER DISCLAIMS ALL
+WARRANTIES, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. YOU USE THE
+SOFTWARE AT YOUR OWN RISK.
+
+9. LIMITATION OF LIABILITY
+
+TO THE EXTENT PERMITTED BY LAW, THE PUBLISHER IS NOT LIABLE FOR ANY
+INDIRECT, INCIDENTAL, SPECIAL, OR CONSEQUENTIAL DAMAGES, OR FOR LOSS OF
+DATA OR DAMAGE TO YOUR SYSTEM, ARISING OUT OF OR RELATED TO THE SOFTWARE
+OR THIS AGREEMENT, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+10. TERMINATION
+
+This agreement ends automatically if you breach any of its terms. When it
+ends, you must stop using the Software and uninstall it.
+
+11. ENTIRE AGREEMENT AND SEVERABILITY
+
+This agreement is the entire agreement between you and the publisher
+about the Software. If any part of it is held unenforceable, the rest
+remains in effect.
+
+Copyright (c) 2026 ktzsol. All rights reserved.

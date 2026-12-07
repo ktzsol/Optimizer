@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-device-details"
+description = "Enables the usb_device_details command without any pre-configured scope."
+commands.allow = ["usb_device_details"]
+
+[[permission]]
+identifier = "deny-usb-device-details"
+description = "Denies the usb_device_details command without any pre-configured scope."
+commands.deny = ["usb_device_details"]

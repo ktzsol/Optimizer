@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-vendor-link"
+description = "Enables the open_vendor_link command without any pre-configured scope."
+commands.allow = ["open_vendor_link"]
+
+[[permission]]
+identifier = "deny-open-vendor-link"
+description = "Denies the open_vendor_link command without any pre-configured scope."
+commands.deny = ["open_vendor_link"]

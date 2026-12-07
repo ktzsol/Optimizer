@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-usb-topology"
+description = "Enables the usb_topology command without any pre-configured scope."
+commands.allow = ["usb_topology"]
+
+[[permission]]
+identifier = "deny-usb-topology"
+description = "Denies the usb_topology command without any pre-configured scope."
+commands.deny = ["usb_topology"]

@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/core-types", "crates/net", "crates/startup", "crates/tweaks", "crates/storage", "crates/store", "crates/sysinfo-proc", "crates/updates", "crates/interrupts", "crates/setup", "crates/install-media", "crates/usb", "crates/netinfo", "src-tauri"]
+
+[workspace.package]
+edition = "2024"
+version = "0.8.2"
+authors = ["ktzsol"]
+license = "LicenseRef-Proprietary"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# specta RC crates are version-locked to each other; pin exactly and keep Cargo.lock committed.
+specta = { version = "=2.0.0-rc.26", features = ["derive"] }
+specta-typescript = "=0.0.13"
+tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Optimization guideline: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "unwind"
+strip = true

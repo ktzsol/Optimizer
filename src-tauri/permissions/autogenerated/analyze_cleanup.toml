@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analyze-cleanup"
+description = "Enables the analyze_cleanup command without any pre-configured scope."
+commands.allow = ["analyze_cleanup"]
+
+[[permission]]
+identifier = "deny-analyze-cleanup"
+description = "Denies the analyze_cleanup command without any pre-configured scope."
+commands.deny = ["analyze_cleanup"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-revert-display-mode"
+description = "Enables the revert_display_mode command without any pre-configured scope."
+commands.allow = ["revert_display_mode"]
+
+[[permission]]
+identifier = "deny-revert-display-mode"
+description = "Denies the revert_display_mode command without any pre-configured scope."
+commands.deny = ["revert_display_mode"]

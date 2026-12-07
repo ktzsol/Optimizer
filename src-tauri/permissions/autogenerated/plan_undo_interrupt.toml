@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-undo-interrupt"
+description = "Enables the plan_undo_interrupt command without any pre-configured scope."
+commands.allow = ["plan_undo_interrupt"]
+
+[[permission]]
+identifier = "deny-plan-undo-interrupt"
+description = "Denies the plan_undo_interrupt command without any pre-configured scope."
+commands.deny = ["plan_undo_interrupt"]

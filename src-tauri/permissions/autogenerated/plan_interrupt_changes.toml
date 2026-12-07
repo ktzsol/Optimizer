@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-interrupt-changes"
+description = "Enables the plan_interrupt_changes command without any pre-configured scope."
+commands.allow = ["plan_interrupt_changes"]
+
+[[permission]]
+identifier = "deny-plan-interrupt-changes"
+description = "Denies the plan_interrupt_changes command without any pre-configured scope."
+commands.deny = ["plan_interrupt_changes"]

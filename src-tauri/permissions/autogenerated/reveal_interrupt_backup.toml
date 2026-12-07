@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reveal-interrupt-backup"
+description = "Enables the reveal_interrupt_backup command without any pre-configured scope."
+commands.allow = ["reveal_interrupt_backup"]
+
+[[permission]]
+identifier = "deny-reveal-interrupt-backup"
+description = "Denies the reveal_interrupt_backup command without any pre-configured scope."
+commands.deny = ["reveal_interrupt_backup"]

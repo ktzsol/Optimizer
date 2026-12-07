@@ -1,0 +1,58 @@
+[package]
+name = "optimizer"
+description = "PC optimization app"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name unique vs the bin name on Windows,
+# see https://github.com/rust-lang/cargo/issues/8519
+name = "optimizer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+# Test executables linking Tauri crash at startup (STATUS_ENTRYPOINT_NOT_FOUND) because they
+# lack the Common-Controls v6 manifest. Keep logic and tests in the feature crates instead.
+test = false
+doctest = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+core-types = { path = "../crates/core-types" }
+startup = { path = "../crates/startup" }
+storage = { path = "../crates/storage" }
+net = { path = "../crates/net" }
+store = { path = "../crates/store" }
+sysinfo-proc = { path = "../crates/sysinfo-proc" }
+updates = { path = "../crates/updates" }
+tweaks = { path = "../crates/tweaks" }
+interrupts = { path = "../crates/interrupts" }
+setup = { path = "../crates/setup" }
+install-media = { path = "../crates/install-media" }
+usb = { path = "../crates/usb" }
+netinfo = { path = "../crates/netinfo" }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+serde.workspace = true
+specta.workspace = true
+specta-typescript.workspace = true
+tauri-specta.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }

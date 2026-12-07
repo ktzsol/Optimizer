@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recent-cleanups"
+description = "Enables the recent_cleanups command without any pre-configured scope."
+commands.allow = ["recent_cleanups"]
+
+[[permission]]
+identifier = "deny-recent-cleanups"
+description = "Denies the recent_cleanups command without any pre-configured scope."
+commands.deny = ["recent_cleanups"]

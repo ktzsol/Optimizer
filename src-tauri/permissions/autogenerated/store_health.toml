@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-store-health"
+description = "Enables the store_health command without any pre-configured scope."
+commands.allow = ["store_health"]
+
+[[permission]]
+identifier = "deny-store-health"
+description = "Denies the store_health command without any pre-configured scope."
+commands.deny = ["store_health"]

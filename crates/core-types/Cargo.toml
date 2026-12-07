@@ -1,0 +1,15 @@
+[package]
+name = "core-types"
+description = "Shared DTOs and errors for the Optimizer app"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+specta.workspace = true

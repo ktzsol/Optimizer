@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-load"
+description = "Enables the system_load command without any pre-configured scope."
+commands.allow = ["system_load"]
+
+[[permission]]
+identifier = "deny-system-load"
+description = "Denies the system_load command without any pre-configured scope."
+commands.deny = ["system_load"]
