@@ -301,10 +301,13 @@ export function rawRegisterLines(t: DramTimings): string[] {
 
 const CRITICAL_WARNINGS = ["Spare low", "Temperature", "Reliability degraded", "Read-only", "Backup failed"];
 
-/** "None" for 0, else the set bits of the NVMe Critical Warning byte as a comma list. */
+/** "None" for 0, else the set bits of the NVMe Critical Warning byte as a comma list; undefined bits show as Unknown. */
 export function criticalWarningText(mask: number): string {
   const names = CRITICAL_WARNINGS.filter((_, bit) => (mask >> bit) & 1);
-  return names.length > 0 ? names.join(", ") : mask === 0 ? "None" : `Unknown (0x${hex(mask, 2)})`;
+  const rest = (mask & ~0x1f) >>> 0;
+  if (names.length === 0) return mask === 0 ? "None" : `Unknown (0x${hex(rest, 2)})`;
+  if (rest !== 0) names.push(`Unknown (0x${hex(rest, 2)})`);
+  return names.join(", ");
 }
 
 /** The DRAM verdict row text for a disk; null = omit the row. */
@@ -315,8 +318,8 @@ export function diskDramText(d: DiskDetail): string | null {
       ? `Likely DRAM-less (requests ${formatBytes(d.dram.hmbPreferredKib * 1024)} host memory buffer)`
       : "Likely has DRAM (no host memory buffer)";
   }
-  if (d.disk.busType === "NVMe") return d.healthStatus === "needsAdmin" ? "Needs administrator" : "Not reported";
-  return `Not detectable on ${d.disk.busType ?? "this"} drives`;
+  if (d.disk.busType === "NVMe") return d.dramNeedsAdmin ? "Needs administrator" : "Not reported";
+  return d.disk.busType === null ? "Not detectable on this drive" : `Not detectable on ${d.disk.busType} drives`;
 }
 
 /** DRAM verdict first, then the drive-health fields that are known. Never contains empty or "—" values. */
@@ -327,8 +330,10 @@ export function diskHealthRows(d: DiskDetail): Row[] {
   const h = d.health;
   if (h === null) return rows;
   if (h.temperatureC !== null) rows.push(["Temperature", `${h.temperatureC} °C`]);
-  // SSD wear only: HDDs report a meaningless 0 through the Windows counters.
-  if (h.percentageUsed !== null && d.disk.mediaType !== "HDD") rows.push(["Wear", `${h.percentageUsed}% used`]);
+  // SSD wear only (NVMe log, or a disk known to be an SSD / SCM): HDDs and disks of unknown media type
+  // report a meaningless 0 through the Windows counters.
+  const wearKnown = h.source === "nvme" || d.disk.mediaType === "SSD" || d.disk.mediaType === "SCM";
+  if (h.percentageUsed !== null && wearKnown) rows.push(["Wear", `${h.percentageUsed}% used`]);
   if (h.availableSparePct !== null) {
     const threshold = h.availableSpareThresholdPct !== null ? ` (threshold ${h.availableSpareThresholdPct}%)` : "";
     rows.push(["Available spare", `${h.availableSparePct}%${threshold}`]);

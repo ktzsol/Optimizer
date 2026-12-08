@@ -484,6 +484,8 @@ export type DiskDetail = {
 	disk: DiskSpecs,
 	/**  NVMe only. None when not NVMe or Identify Controller could not be read. */
 	dram: DiskDram | null,
+	/**  NVMe only: Identify Controller was refused (access denied) and the app is not elevated, so running as administrator may give a DRAM verdict. */
+	dramNeedsAdmin: boolean,
 	health: DiskHealth | null,
 	healthStatus: DiskHealthStatus,
 };

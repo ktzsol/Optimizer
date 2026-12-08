@@ -181,6 +181,10 @@ pub(crate) fn resolve_health(
         };
         return (Some(h), DiskHealthStatus::Ok);
     }
+    // A drive that did not answer in time is a failure, not a permissions issue.
+    if matches!(nvme, Some(Err(QueryError::TimedOut))) {
+        return (None, DiskHealthStatus::Failed);
+    }
     if !elevated {
         return (None, DiskHealthStatus::NeedsAdmin);
     }
@@ -280,5 +284,18 @@ mod tests {
         assert_eq!(resolve_health(Some(&failed), None, false, true), (None, DiskHealthStatus::Failed));
         assert_eq!(resolve_health(None, None, true, true), (None, DiskHealthStatus::Failed));
         assert_eq!(resolve_health(None, None, false, true), (None, DiskHealthStatus::NotReported));
+    }
+
+    #[test]
+    fn hung_drive_is_a_failure_not_a_permission_issue() {
+        let timed_out = Err(QueryError::TimedOut);
+        assert_eq!(resolve_health(Some(&timed_out), None, true, false), (None, DiskHealthStatus::Failed));
+        assert_eq!(resolve_health(Some(&timed_out), None, true, true), (None, DiskHealthStatus::Failed));
+    }
+
+    #[test]
+    fn skipped_or_failed_wmi_read() {
+        assert_eq!(resolve_health(None, None, true, true), (None, DiskHealthStatus::Failed));
+        assert_eq!(resolve_health(None, None, true, false), (None, DiskHealthStatus::NeedsAdmin));
     }
 }

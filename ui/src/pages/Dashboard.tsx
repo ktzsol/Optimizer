@@ -453,15 +453,25 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
   const defragRunning = defrag?.state === "running";
   function startDefrag(driveId: string) {
     setConfirmId(null);
-    commands
-      .startDefrag(driveId)
-      .then(() => commands.defragStatus())
-      .then((st) => {
-        if (mounted.current) setDefrag(st);
-      })
-      .catch((e: unknown) => {
+    setDefragError(null);
+    commands.startDefrag(driveId).then(
+      () => {
+        if (!mounted.current) return;
+        // Show the job at once, which also turns the status poll on; the real status replaces it below.
+        setDefrag({ driveId, state: "running", percent: null, error: null });
+        commands.defragStatus().then(
+          (st) => {
+            if (mounted.current && st !== null) setDefrag(st);
+          },
+          () => {
+            // The poll retries.
+          },
+        );
+      },
+      (e: unknown) => {
         if (mounted.current) setDefragError({ driveId, message: describeError(e) });
-      });
+      },
+    );
   }
 
   // Specs, topology and the security guide don't change while the app runs: once on mount (topology never on Refresh).

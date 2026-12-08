@@ -152,6 +152,8 @@ pub struct DiskDetail {
     pub disk: DiskSpecs,
     /// NVMe only. None when not NVMe or Identify Controller could not be read.
     pub dram: Option<DiskDram>,
+    /// NVMe only: Identify Controller was refused (access denied) and the app is not elevated, so running as administrator may give a DRAM verdict.
+    pub dram_needs_admin: bool,
     pub health: Option<DiskHealth>,
     pub health_status: DiskHealthStatus,
 }

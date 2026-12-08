@@ -39,12 +39,29 @@ pub(crate) fn parse_line(line: &str) -> LineEvent {
         return LineEvent::Other;
     }
     let Some(pct) = line.rfind('%') else { return LineEvent::Other };
-    let before = &line.as_bytes()[..pct];
-    let digits = before.iter().rev().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 3 {
+    // Locales put a (non-breaking) space between the number and the sign ("2 %", "2\u{a0}%"). Defrag writes
+    // in the OEM code page, so a non-breaking space byte can arrive as U+FFFD after lossy decoding.
+    let is_separator = |c: char| c.is_whitespace() || c == '\u{fffd}';
+    let before = line[..pct].trim_end_matches(is_separator);
+    let digits = before.chars().rev().take_while(char::is_ascii_digit).count();
+    if digits > 0 {
+        return percent_from(&before[before.len() - digits..], digits);
+    }
+    // Turkish writes the sign first ("%2"): digits directly after the '%', no separator.
+    let after = &line[pct + 1..];
+    let digits = after.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 {
         return LineEvent::Other;
     }
-    match line[pct - digits..pct].parse::<u32>() {
+    percent_from(&after[..digits], digits)
+}
+
+/// A whole contiguous digit run of 1..=3 digits and a value of at most 100 is a percent.
+fn percent_from(run: &str, digits: usize) -> LineEvent {
+    if digits > 3 {
+        return LineEvent::Other;
+    }
+    match run.parse::<u32>() {
         Ok(n) if n <= 100 => LineEvent::Percent(n as u8),
         _ => LineEvent::Other,
     }
@@ -158,8 +175,21 @@ mod tests {
         assert_eq!(parse_line("\tAnalysis:  2% complete..."), LineEvent::Percent(2));
         assert_eq!(parse_line("\tAnalysis:  100% complete.  "), LineEvent::Percent(100));
         assert_eq!(parse_line("150%"), LineEvent::Other);
-        assert_eq!(parse_line("12 %"), LineEvent::Other);
+        assert_eq!(parse_line("12 %"), LineEvent::Percent(12));
         assert_eq!(parse_line("%"), LineEvent::Other);
+    }
+
+    #[test]
+    fn parses_localized_progress_lines() {
+        assert_eq!(parse_line("Analyse : 2 % effectué..."), LineEvent::Percent(2));
+        assert_eq!(parse_line("Analyse : 2\u{a0}% effectué"), LineEvent::Percent(2));
+        assert_eq!(parse_line("Analyse : 2\u{202f}% effectué"), LineEvent::Percent(2));
+        assert_eq!(parse_line("Analyse : 2\u{fffd}% effectu\u{fffd}"), LineEvent::Percent(2));
+        assert_eq!(parse_line("Analiz: %2 tamamlandı"), LineEvent::Percent(2));
+        assert_eq!(parse_line("%100"), LineEvent::Percent(100));
+        for other in ["%150", "% 5", "%", "150 %", "%1000", "1000 %", "Espace fragmenté total = 0 %"] {
+            assert_eq!(parse_line(other), LineEvent::Other, "{other}");
+        }
     }
 
     #[test]

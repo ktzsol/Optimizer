@@ -32,6 +32,8 @@ use std::cell::Cell;
 use std::sync::Mutex;
 
 const WMI_BUDGET: Duration = Duration::from_secs(10);
+/// Longest wait for one NVMe drive's Identify and health queries.
+const NVME_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn installed_memory() -> Option<u64> {
     let mut kb = 0u64;
@@ -204,9 +206,9 @@ pub fn collect() -> SystemSpecs {
 /// One physical disk after the device queries, before the health status is resolved.
 struct DiskProbe {
     disk: DiskSpecs,
-    /// Only for NVMe disks whose DeviceId is a drive number and that were reached before the deadline.
+    /// Only for NVMe disks whose DeviceId is a drive number.
     nvme: Option<nvme::NvmeResult>,
-    /// None when skipped (NVMe health already Ok, no object path, or past the deadline).
+    /// None only when the NVMe health is already Ok; a read that was skipped or abandoned is an Err.
     reliability: Option<Result<Option<disks::Reliability>, String>>,
 }
 
@@ -230,14 +232,23 @@ fn probe_disks() -> Result<DiskProbeSet, String> {
         .map(|row| {
             let disk = row.spec;
             let number = row.device_id.as_deref().and_then(|d| d.trim().parse::<u32>().ok());
+            // Bounded per disk, so it has no deadline gate: one hung drive must not starve later disks.
             let nvme = match number {
-                Some(n) if disk.bus_type.as_deref() == Some("NVMe") && Instant::now() < deadline => Some(nvme::query(n)),
+                Some(n) if disk.bus_type.as_deref() == Some("NVMe") => Some(nvme::query_with_timeout(n, NVME_PROBE_TIMEOUT)),
                 _ => None,
             };
-            let nvme_ok = matches!(nvme.as_ref().map(|n| &n.health), Some(Ok(_)));
-            let reliability = match &row.relpath {
-                Some(path) if !nvme_ok && Instant::now() < deadline => Some(disks::read_reliability_for(&wmi, path, deadline)),
-                _ => None,
+            let nvme_health = nvme.as_ref().map(|n| &n.health);
+            let reliability = if matches!(nvme_health, Some(Ok(_))) {
+                None
+            } else if matches!(nvme_health, Some(Err(nvme::QueryError::TimedOut))) {
+                // Don't send the same hung drive into another query.
+                Some(Err("drive did not respond".to_owned()))
+            } else {
+                match &row.relpath {
+                    None => Some(Err("no storage object path".to_owned())),
+                    Some(_) if Instant::now() >= deadline => Some(Err("skipped: time budget used up".to_owned())),
+                    Some(path) => Some(disks::read_reliability_for(&wmi, path, deadline)),
+                }
             };
             DiskProbe { disk, nvme, reliability }
         })
@@ -253,13 +264,19 @@ fn resolve_probe(p: &DiskProbe, set: &DiskProbeSet) -> DiskDetail {
         None => (None, false),
     };
     let (health, health_status) = disks::resolve_health(p.nvme.as_ref().map(|n| &n.health), row, wmi_failed, set.elevated);
-    DiskDetail { disk: p.disk.clone(), dram, health, health_status }
+    let dram_needs_admin =
+        !set.elevated && matches!(p.nvme.as_ref().map(|n| &n.identify), Some(Err(nvme::QueryError::AccessDenied)));
+    DiskDetail { disk: p.disk.clone(), dram, dram_needs_admin, health, health_status }
 }
+
+/// Serializes `disk_details` so overlapping refreshes never probe the same drives at the same time.
+static DISK_LOCK: Mutex<()> = Mutex::new(());
 
 /// Blocking; never panics. Per-disk NVMe DRAM verdict (host memory buffer request) and health (NVMe SMART
 /// log, falling back to the Windows storage reliability counters). Strictly read-only. `Err` only when
 /// MSFT_PhysicalDisk itself cannot be read.
 pub fn disk_details() -> Result<Vec<DiskDetail>, String> {
+    let _guard = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let set = probe_disks()?;
     Ok(set.probes.iter().map(|p| resolve_probe(p, &set)).collect())
 }

@@ -2,6 +2,12 @@
 //! `IOCTL_STORAGE_QUERY_PROPERTY` on `\\.\PhysicalDriveN`. Strictly read-only: only query IOCTLs are sent.
 //! Parsers work on raw little-endian bytes and never panic. Serial numbers are never read.
 
+use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
 use core_types::DiskDram;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
@@ -55,6 +61,8 @@ pub(crate) struct NvmeHealth {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum QueryError {
     AccessDenied,
+    /// The drive did not answer within the time limit (or an earlier query of it is still stuck).
+    TimedOut,
     Failed(String),
 }
 
@@ -291,9 +299,115 @@ pub(crate) fn query(disk_number: u32) -> NvmeResult {
     }
 }
 
+/// Disk numbers with a probe worker that has not returned yet. A hung drive keeps its worker (and thread)
+/// alive; later refreshes see the number here and skip that disk instead of piling up more threads.
+static IN_FLIGHT: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+fn in_flight() -> MutexGuard<'static, BTreeSet<u32>> {
+    IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Removes a disk number from `IN_FLIGHT` when the worker ends, also on panic.
+struct InFlightGuard(u32);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        in_flight().remove(&self.0);
+    }
+}
+
+fn both_failed(e: &QueryError) -> NvmeResult {
+    NvmeResult { identify: Err(e.clone()), health: Err(e.clone()), access: None }
+}
+
+/// Runs `f` on a worker thread and gives up after `timeout`. Never more than one live worker per disk number;
+/// the worker is never joined, so a hung IOCTL cannot block the caller.
+fn run_bounded<F: FnOnce() -> NvmeResult + Send + 'static>(disk_number: u32, timeout: Duration, f: F) -> NvmeResult {
+    if !in_flight().insert(disk_number) {
+        return both_failed(&QueryError::TimedOut);
+    }
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("nvme-probe".to_owned()).spawn(move || {
+        let _guard = InFlightGuard(disk_number);
+        let result = catch_unwind(AssertUnwindSafe(f))
+            .unwrap_or_else(|_| both_failed(&QueryError::Failed("probe panicked".to_owned())));
+        // The caller may have stopped waiting.
+        let _ = tx.send(result);
+    });
+    if let Err(e) = spawned {
+        in_flight().remove(&disk_number);
+        return both_failed(&QueryError::Failed(format!("couldn't start the probe thread: {e}")));
+    }
+    rx.recv_timeout(timeout).unwrap_or_else(|_| both_failed(&QueryError::TimedOut))
+}
+
+/// `query` on a worker thread, abandoned after `timeout`. Never more than one live worker per disk number.
+pub(crate) fn query_with_timeout(disk_number: u32, timeout: Duration) -> NvmeResult {
+    run_bounded(disk_number, timeout, move || query(disk_number))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    fn wait_until_gone(n: u32, limit: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            if !in_flight().contains(&n) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn ok_result() -> NvmeResult {
+        NvmeResult { identify: Err(QueryError::AccessDenied), health: Ok(NvmeHealth::default()), access: Some("0") }
+    }
+
+    #[test]
+    fn bounded_passes_the_result_through() {
+        let n = u32::MAX;
+        let r = run_bounded(n, Duration::from_secs(2), ok_result);
+        assert_eq!(r.identify.unwrap_err(), QueryError::AccessDenied);
+        assert!(r.health.is_ok());
+        assert_eq!(r.access, Some("0"));
+        assert!(wait_until_gone(n, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn bounded_gives_up_and_skips_a_stuck_disk() {
+        let n = u32::MAX - 1;
+        let start = Instant::now();
+        let r = run_bounded(n, Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(1));
+            ok_result()
+        });
+        assert!(start.elapsed() < Duration::from_millis(800), "took {:?}", start.elapsed());
+        assert_eq!(r.identify.unwrap_err(), QueryError::TimedOut);
+        assert_eq!(r.health.unwrap_err(), QueryError::TimedOut);
+        // The sleeper is still alive: a second run skips the disk without calling its closure.
+        let called = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&called);
+        let again = run_bounded(n, Duration::from_secs(1), move || {
+            flag.store(true, Ordering::SeqCst);
+            ok_result()
+        });
+        assert_eq!(again.health.unwrap_err(), QueryError::TimedOut);
+        assert!(!called.load(Ordering::SeqCst));
+        assert!(wait_until_gone(n, Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn bounded_survives_a_panic() {
+        let n = u32::MAX - 2;
+        let r = run_bounded(n, Duration::from_secs(2), || panic!("boom"));
+        assert!(matches!(r.identify, Err(QueryError::Failed(_))));
+        assert!(matches!(r.health, Err(QueryError::Failed(_))));
+        assert!(wait_until_gone(n, Duration::from_secs(2)));
+    }
 
     fn identify_buf() -> Vec<u8> {
         let mut b = vec![0u8; 4096];

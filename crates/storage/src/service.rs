@@ -182,8 +182,7 @@ impl StorageService {
             }
         });
         if let Err(e) = spawned {
-            *slot = None;
-            drop(previous);
+            *slot = previous;
             return Err(AppError::Internal(format!("couldn't start the defragmentation thread: {e}")));
         }
         Ok(())

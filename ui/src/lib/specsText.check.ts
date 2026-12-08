@@ -178,18 +178,24 @@ const cachedRows = cpuRows({ ...fixture, cpu: { ...fixture.cpu, caches: [cc(3, "
 eq(cachedRows[cachedRows.indexOf("Threads") + 1], "L3 cache");
 
 const disk = { model: "Test SSD", sizeBytes: 1, mediaType: "SSD", busType: "NVMe", firmware: null };
-const detail = { disk, dram: null, health: null, healthStatus: "notReported" as const };
+const detail = { disk, dram: null, dramNeedsAdmin: false, health: null, healthStatus: "notReported" as const };
 eq(diskDramText({ ...detail, disk: { ...disk, mediaType: "HDD" } }), null);
 eq(
   diskDramText({ ...detail, dram: { usesHmb: true, hmbPreferredKib: 65536, hmbMinKib: 1024 } }),
   "Likely DRAM-less (requests 64 MB host memory buffer)",
 );
 eq(diskDramText({ ...detail, dram: { usesHmb: false, hmbPreferredKib: 0, hmbMinKib: 0 } }), "Likely has DRAM (no host memory buffer)");
-eq(diskDramText({ ...detail, healthStatus: "needsAdmin" }), "Needs administrator");
+eq(diskDramText({ ...detail, dramNeedsAdmin: true, healthStatus: "needsAdmin" }), "Needs administrator");
+eq(diskDramText({ ...detail, healthStatus: "ok" }), "Not reported");
+eq(diskDramText({ ...detail, healthStatus: "needsAdmin" }), "Not reported");
 eq(diskDramText(detail), "Not reported");
 eq(diskDramText({ ...detail, disk: { ...disk, busType: "SATA" } }), "Not detectable on SATA drives");
+eq(diskDramText({ ...detail, disk: { ...disk, busType: null } }), "Not detectable on this drive");
 eq(criticalWarningText(0), "None");
 eq(criticalWarningText(0b10011), "Spare low, Temperature, Backup failed");
+eq(criticalWarningText(0x01), "Spare low");
+eq(criticalWarningText(0x20), "Unknown (0x20)");
+eq(criticalWarningText(0x21), "Spare low, Unknown (0x20)");
 const healthDetail = {
   ...detail,
   health: {
@@ -206,6 +212,12 @@ eq(hr.find(([k]) => k === "Critical warning")?.[1], "None");
 eq(hr.find(([k]) => k === "Data written")?.[1], "2 GB");
 eq(hr.some(([k]) => k === "Unsafe shutdowns"), false);
 eq(hr[hr.length - 1][1], "NVMe SMART log");
+eq(hr.some(([k]) => k === "Wear"), true);
+const unknownMedia = { ...healthDetail, disk: { ...disk, mediaType: null } };
+eq(diskHealthRows(unknownMedia).some(([k]) => k === "Wear"), true);
+const wmiUnknownMedia = { ...unknownMedia, health: { ...healthDetail.health, source: "wmi" as const } };
+eq(diskHealthRows(wmiUnknownMedia).some(([k]) => k === "Wear"), false);
+eq(diskHealthRows({ ...wmiUnknownMedia, disk: { ...disk, mediaType: "SSD" } }).some(([k]) => k === "Wear"), true);
 eq(hr.some(([, v]) => v === "" || v === "—"), false);
 const driveText = formatSpecsText(fixture, null, [healthDetail]);
 for (const part of ["== Drive health ==", "Test SSD:", "  Temperature: 41 °C"]) {

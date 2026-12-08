@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type DiskDetail, type DramTimings, type SystemSpecs } from "../bindings";
 import { describeError } from "../lib/errors";
+import { useLatestRequest } from "../lib/useLatestRequest";
 import {
   boardRows,
   cpuRows,
@@ -272,6 +273,7 @@ export default function Specs() {
   const [diskDetails, setDiskDetails] = useState<DiskDetail[] | null>(null);
   const [diskError, setDiskError] = useState<string | null>(null);
   const diskRequested = useRef(false);
+  const beginDisks = useLatestRequest();
 
   const load = useCallback(() => {
     setLoading(true);
@@ -297,11 +299,16 @@ export default function Specs() {
     diskRequested.current = true;
     setDiskDetails(null);
     setDiskError(null);
+    const current = beginDisks();
     commands
       .diskHealth()
-      .then(setDiskDetails)
-      .catch((e: unknown) => setDiskError(describeError(e)));
-  }, []);
+      .then((d) => {
+        if (current()) setDiskDetails(d);
+      })
+      .catch((e: unknown) => {
+        if (current()) setDiskError(describeError(e));
+      });
+  }, [beginDisks]);
 
   // Drive health is read lazily: first time the Storage tab opens.
   useEffect(() => {
