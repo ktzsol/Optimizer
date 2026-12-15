@@ -46,4 +46,5 @@ Windows Credentials in Credential Manager.
 
 ## Contact
 
-Questions about this notice: contact the publisher (see the download page).
+Questions about this notice: open an issue at
+https://github.com/ktzsol/Optimizer/issues.

@@ -12,6 +12,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(updates::pawnio_setup::INSTALL_FLAG) {
         std::process::exit(updates::pawnio_setup::run_install());
     }
+    #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--export-bindings") {
         optimizer_lib::export_bindings();
         return;

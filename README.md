@@ -26,7 +26,7 @@ Optimizer is source-available, not open source: you may read, audit and build th
 
 ## Install
 
-Run the installer (`Optimizer_<version>_x64-setup.exe`). It installs for all users, under Program Files, and needs administrator approval.
+Download the installer (`Optimizer_<version>_x64-setup.exe`) from [GitHub Releases](https://github.com/ktzsol/Optimizer/releases); each release lists the installer's SHA-256. It installs for all users, under Program Files, and needs administrator approval. The app does not update itself; download new versions from the same page.
 
 Builds are not code-signed yet, so Windows SmartScreen may show "Windows protected your PC". Choose More info, then Run anyway.
 

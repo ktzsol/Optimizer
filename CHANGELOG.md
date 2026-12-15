@@ -4,6 +4,20 @@ All notable changes to Optimizer are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-15
+
+### Changed
+
+- Optimizer is now published by ktzsol, and its app identifier is `com.ktzsol.optimizer`. Its data folder is now `%ProgramData%\com.ktzsol.optimizer`.
+- If you used an earlier 0.8.x version, its data (history, undo records, registry backups) is not carried over automatically. To keep it, close Optimizer and, before you start 0.8.3 for the first time, rename the earlier version's folder in `%ProgramData%` (named `com.<publisher>.optimizer`) to `com.ktzsol.optimizer` as an administrator. If a `com.ktzsol.optimizer` folder already exists there, close Optimizer and rename that folder out of the way first.
+- Licence: Optimizer is now source-available. You may read, audit and build the code for your own personal use, but not redistribute it or use it commercially. See LICENSE for the terms.
+
+### Fixed
+
+- Home: defragment progress now reads correctly on more Windows display languages (for example "2 %" with a space, and Turkish "%2"). A defrag that started successfully shows as running even if the next status check fails.
+- System → Storage: a drive that stops responding now shows its health as failed after a few seconds instead of loading forever, and results from an earlier refresh no longer replace newer ones.
+- System → Storage: the DRAM verdict shows "Needs administrator" only when administrator rights are what's missing, Wear is shown only for SSD and NVMe drives, unknown critical-warning bits are listed, and "Not detectable on this drive" is worded correctly.
+
 ## [0.8.2] - 2026-12-07
 
 ### Added

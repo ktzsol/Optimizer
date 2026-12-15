@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "core-types"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "serde",
  "specta",
@@ -1786,14 +1786,14 @@ dependencies = [
 
 [[package]]
 name = "install-media"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
 ]
 
 [[package]]
 name = "interrupts"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "serde_json",
@@ -2190,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "windows",
@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "netinfo"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "windows",
@@ -2481,7 +2481,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "optimizer"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "install-media",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "setup"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "net",
@@ -3458,7 +3458,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "startup"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "roxmltree",
@@ -3477,7 +3477,7 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "storage"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "store",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "store"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "rusqlite",
 ]
@@ -3602,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "sysinfo-proc"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "sysinfo",
@@ -4279,7 +4279,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tweaks"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "serde",
@@ -4327,7 +4327,7 @@ checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "updates"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "net",
@@ -4366,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "usb"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "core-types",
  "windows",

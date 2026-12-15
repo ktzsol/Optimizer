@@ -160,9 +160,12 @@ fn open_store(dir: &Path) -> (Store, StoreHealth) {
     }
 }
 
+#[cfg(debug_assertions)]
 const BINDINGS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/src/bindings.ts");
 
 /// Writes the TypeScript bindings. Run via `cargo run -p optimizer -- --export-bindings`.
+/// Debug builds only: the path is resolved at compile time and must not end up in the release exe.
+#[cfg(debug_assertions)]
 pub fn export_bindings() {
     ipc_builder()
         .export(specta_typescript::Typescript::default(), BINDINGS_PATH)

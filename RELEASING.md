@@ -10,7 +10,7 @@
 
 1. `npm run check` (clippy, tests, bindings, typecheck, UI build) must pass.
 2. `npm.cmd run licenses` regenerates `THIRD_PARTY_LICENSES.md` (Rust crates via `cargo metadata`, production npm packages). Review any new non-permissive licenses (GPL, LGPL, AGPL, MPL, unknown), then commit the file. The installer ships it with `LICENSE`, `THIRD_PARTY_NOTICES.md` and `PRIVACY.md`.
-3. `npm run release` builds an unsigned per-machine NSIS installer.
+3. `npm run release` builds an unsigned per-machine NSIS installer. It runs `tauri build` through `scripts/release.mjs` with `--remap-path-prefix` flags for the user profile, Rust toolchain, cargo home and checkout folders, so the exe carries no local build paths; it sets CARGO_ENCODED_RUSTFLAGS, which overrides `build.rustflags` in cargo config files.
 
 Output: `target/release/bundle/nsis/Optimizer_<version>_x64-setup.exe`
 
@@ -40,6 +40,9 @@ Update these, keeping them equal:
 - workspace `Cargo.toml` (`workspace.package.version`)
 - `package.json` (`version`)
 - `ui/package.json` (`version`)
+- `package-lock.json` (`version`, 3 entries)
+
+Then run `cargo check` to refresh the workspace entries in `Cargo.lock`.
 
 Then rename `## [Unreleased]` in `CHANGELOG.md` to the version (for example `## [0.3.0] - 2026-01-31`) and add a fresh `## [Unreleased]` above it.
 
