@@ -1,6 +1,8 @@
 # Optimizer
 
-Optimizer is a free Windows desktop app for understanding and tuning your PC. It shows what is running, what starts with Windows, where your disk space went, and which drivers and updates are worth a look. It also applies Windows tweaks that you choose, and each change can be undone. It is closed-source freeware.
+Optimizer is a free Windows desktop app for understanding and tuning your PC. It shows what is running, what starts with Windows, where your disk space went, and which drivers and updates are worth a look. It also applies Windows tweaks that you choose, and each change can be undone. It is freeware.
+
+Optimizer is source-available, not open source: you may read, audit and build the code for your own personal use, but not redistribute it or use it commercially. See [LICENSE](LICENSE) for the terms.
 
 ## Features
 

@@ -13,20 +13,30 @@ license to install and use the Software free of charge, for personal or
 internal business use, on devices that you own or administer. No fee is
 charged for this license.
 
-2. OWNERSHIP
+2. OWNERSHIP AND SOURCE CODE
 
-The Software is proprietary and closed source. The copyright holder
-retains all rights, title and interest in the Software. This agreement
-does not grant you any license to the source code, and no rights are
-granted other than those stated here.
+The Software is proprietary. Its source code is published so that
+anyone can see how it works: it is source-available, not open source.
+The copyright holder, ktzsol, retains all rights, title and interest in
+the Software and its source code. You may view, read and audit the
+source code, and build the Software from it for your own personal,
+non-commercial use on devices that you own or administer. By copying or
+building the source code you accept this agreement. No rights are
+granted other than those stated in this agreement; all other rights are
+reserved.
 
 3. RESTRICTIONS
 
-You may not: (a) sell, rent, lease, or sublicense the Software; (b)
-redistribute modified copies of the Software; (c) reverse engineer,
-decompile, or disassemble the Software, except to the extent that
-applicable law expressly permits this despite this restriction; or (d)
-remove or alter any copyright or other notices in the Software.
+You may not: (a) sell, rent, lease, or sublicense the Software or its
+source code; (b) redistribute the source code, or any build that you
+make from it, in whole or in part; (c) distribute modified versions of
+the Software or of its source code; (d) use the source code, or any
+build that you make from it, for commercial purposes; (e) reverse
+engineer, decompile, or disassemble the Software, except to the extent
+that applicable law expressly permits this despite this restriction or
+as needed to view and build the published source code under section 2;
+or (f) remove or alter any copyright or other notices in the Software
+or its source code.
 
 4. SYSTEM CHANGES
 
