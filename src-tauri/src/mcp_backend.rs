@@ -172,7 +172,8 @@ impl Backend for AppBackend {
     }
 
     fn list_startup_items(&self) -> ToolResult {
-        to_json(&self.startup.scan(elevation::is_elevated()).map_err(message)?)
+        // Read-only for the agent: the scan must not move the stored startup history.
+        to_json(&self.startup.scan_without_recording(elevation::is_elevated()).map_err(message)?)
     }
 
     fn drive_health(&self) -> ToolResult {
@@ -227,8 +228,8 @@ impl Backend for AppBackend {
 
     fn set_startup_item_enabled(&self, id: &str, enabled: bool) -> ToolResult {
         let elevated = elevation::is_elevated();
-        // Ids resolve only from the last scan, so scan first.
-        self.startup.scan(elevated).map_err(message)?;
+        // Ids resolve only from the last scan, so scan first (without recording: the toggle itself is the only write).
+        self.startup.scan_without_recording(elevated).map_err(message)?;
         let entries = self.startup.set_enabled(id, enabled, elevated).map_err(message)?;
         match entries.iter().find(|e| e.id == id) {
             Some(entry) => to_json(entry),

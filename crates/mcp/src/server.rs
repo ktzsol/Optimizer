@@ -136,16 +136,23 @@ async fn accept_loop(listener: TcpListener, controller: Weak<McpController>) {
 async fn serve(req: Request<Incoming>, controller: Weak<McpController>) -> Result<Response<Full<Bytes>>, Infallible> {
     let (parts, body) = req.into_parts();
     let headers = parts.headers.iter().map(|(k, v)| (k.as_str().to_owned(), String::from_utf8_lossy(v.as_bytes()).into_owned())).collect();
-    // A body over the limit is not read further; the gate gets an over-limit body so that it answers 401 before 413.
-    let body = match Limited::new(body, MAX_BODY).collect().await {
+    let mut request = HttpRequest { method: parts.method.as_str().to_owned(), path: parts.uri.path().to_owned(), headers, body: Vec::new() };
+    let Some(controller) = controller.upgrade() else {
+        return Ok(into_hyper(plain(503)));
+    };
+    // The head checks (path, method, Host, Origin, token) answer 401/403 before any body is read, so a caller without
+    // the token can't make us wait for or buffer one. The refused request's body is dropped unread.
+    if let Err(rejection) = controller.check_head(&request) {
+        return Ok(into_hyper(rejection));
+    }
+    // A body over the limit is not read further; the gate gets an over-limit body so that it answers 413. That
+    // placeholder is only ever seen by callers that passed the head checks.
+    request.body = match Limited::new(body, MAX_BODY).collect().await {
         Ok(collected) => collected.to_bytes().to_vec(),
         Err(_) => vec![0; MAX_BODY + 1],
     };
-    let request = HttpRequest { method: parts.method.as_str().to_owned(), path: parts.uri.path().to_owned(), headers, body };
-    let response = match controller.upgrade() {
-        Some(controller) => tokio::task::spawn_blocking(move || controller.handle(request)).await.unwrap_or_else(|_| plain(500)),
-        None => plain(503),
-    };
+    // `handle` runs the whole gate again: one code path, and the token may have changed while the body was read.
+    let response = tokio::task::spawn_blocking(move || controller.handle(request)).await.unwrap_or_else(|_| plain(500));
     Ok(into_hyper(response))
 }
 

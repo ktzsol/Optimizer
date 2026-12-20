@@ -206,6 +206,44 @@ fn the_gate_works_on_the_wire() {
     assert!(can_bind(port));
 }
 
+/// Sends only a request head announcing a 1 MiB body and never the body, then returns the start of the reply. A server
+/// that reads the body before checking the caller leaves this waiting until the read times out.
+fn reply_to_head_only(port: u16, extra: &[(&str, String)]) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut head = format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 1048576\r\n");
+    for (name, value) in extra {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 256];
+    while raw.len() < 12 {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) => panic!("no reply to a request head without a body (the server is waiting for the body?): {e}"),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+#[test]
+fn an_unauthenticated_request_is_refused_before_its_body_is_read() {
+    let port = reserve_port();
+    let ctl = McpController::new(store(), Arc::new(Fake::default()), port, true);
+    let token = ctl.set_enabled(true).token;
+
+    let no_token = reply_to_head_only(port, &[]);
+    assert!(no_token.starts_with("HTTP/1.1 401"), "{no_token}");
+
+    let web_page = reply_to_head_only(port, &[("Authorization", format!("Bearer {token}")), ("Origin", "x".to_owned())]);
+    assert!(web_page.starts_with("HTTP/1.1 403"), "{web_page}");
+
+    ctl.stop();
+}
+
 #[test]
 fn a_taken_port_leaves_the_server_off_with_an_explanation() {
     let blocker = TcpListener::bind(("127.0.0.1", 0)).unwrap();

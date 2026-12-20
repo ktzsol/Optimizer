@@ -145,11 +145,22 @@ impl McpController {
         }
     }
 
-    /// Handles one request: the gate first, then JSON-RPC. No sockets involved, so tests can call it directly.
-    pub fn handle(&self, req: HttpRequest) -> HttpResponse {
+    /// The token and port the gate compares against right now.
+    fn gate_inputs(&self) -> (String, u16) {
         let token = lock(&self.state).token.clone();
         let bound = self.bound_port.load(Ordering::SeqCst);
-        let port = if bound != 0 { bound } else { self.configured_port };
+        (token, if bound != 0 { bound } else { self.configured_port })
+    }
+
+    /// The gate checks that need no body. Err = the response to send without reading the body.
+    pub(crate) fn check_head(&self, req: &HttpRequest) -> Result<(), HttpResponse> {
+        let (token, port) = self.gate_inputs();
+        gate::check_head(req, port, &token)
+    }
+
+    /// Handles one request: the gate first, then JSON-RPC. No sockets involved, so tests can call it directly.
+    pub fn handle(&self, req: HttpRequest) -> HttpResponse {
+        let (token, port) = self.gate_inputs();
         match gate::check(&req, port, &token) {
             Ok(()) => protocol::process(self, &req),
             Err(rejection) => rejection,
