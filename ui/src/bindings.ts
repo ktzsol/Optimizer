@@ -145,6 +145,11 @@ export const commands = {
 	 *  re-detects and re-checks everything, and the plan can be used once.
 	 */
 	applyTweakPlan: (planId: string, restorePoint: boolean) => __TAURI_INVOKE<TweakRunResult>("apply_tweak_plan", { planId, restorePoint }),
+	/**
+	 *  What applying a built-in preset would change right now, as a reviewed plan. Changes nothing. The preset rule
+	 *  (which ids are skipped) lives in the setup crate so the app and MCP share it.
+	 */
+	planPreset: (profileId: string) => __TAURI_INVOKE<PresetPlan>("plan_preset", { profileId }),
 	/**  The user kept the new refresh rate. true = it was still waiting for the answer. */
 	keepDisplayMode: (token: number) => __TAURI_INVOKE<boolean>("keep_display_mode", { token }),
 	/**  Puts the previous refresh rate back now. true = it was put back by this call. */
@@ -203,6 +208,16 @@ export const commands = {
 	storeHealth: () => __TAURI_INVOKE<StoreHealth>("store_health"),
 	/**  Returns the text of one of the four bundled legal documents. Takes an enum, never a path. */
 	legalDoc: (doc: LegalDoc) => __TAURI_INVOKE<string>("legal_doc", { doc }),
+	/**  The MCP server's switches, token and endpoint. */
+	mcpStatus: () => __TAURI_INVOKE<McpStatus>("mcp_status"),
+	/**  Turns the MCP server on or off. On binds 127.0.0.1 only; off closes the listener before returning. */
+	mcpSetEnabled: (enabled: boolean) => __TAURI_INVOKE<McpStatus>("mcp_set_enabled", { enabled }),
+	/**  Allows or forbids changes made through MCP. Takes effect on the agent's next call. */
+	mcpSetWriteEnabled: (enabled: boolean) => __TAURI_INVOKE<McpStatus>("mcp_set_write_enabled", { enabled }),
+	/**  Makes a new token; agents holding the old one are locked out from their next request. */
+	mcpRegenerateToken: () => __TAURI_INVOKE<McpStatus>("mcp_regenerate_token"),
+	/**  The newest changes agents made through MCP (at most 100), newest first. */
+	mcpActivity: (limit: number) => __TAURI_INVOKE<McpActivityEntry[]>("mcp_activity", { limit }),
 };
 
 /* Types */
@@ -871,6 +886,41 @@ export type LocaleOptions = {
 	keyboard: string,
 };
 
+/**  One change an agent asked for through MCP. */
+export type McpActivityEntry = {
+	/**  Unix seconds. */
+	at: number,
+	/**  The tool, e.g. `control_service`. */
+	tool: string,
+	/**  A short human summary of the arguments, e.g. `lmhosts: restart`. */
+	target: string,
+	outcome: McpOutcome,
+	message: string | null,
+};
+
+/**  How a change requested through MCP ended. */
+export type McpOutcome = "ok" | "refused" | "failed";
+
+/**  What the Settings page shows about the MCP server. */
+export type McpStatus = {
+	/**  The connect switch (persisted user intent). */
+	enabled: boolean,
+	/**  The "allow agents to make changes" switch. */
+	writeEnabled: boolean,
+	/**  A listener is bound right now. */
+	running: boolean,
+	/**  The bound port when running, else the default port. */
+	port: number,
+	/**  `http://127.0.0.1:{port}/mcp`. */
+	endpoint: string,
+	/**  The current token (the UI masks it by default). */
+	token: string,
+	/**  The last start error while enabled and not running. */
+	error: string | null,
+	/**  False when the store is memory-only: the switches won't survive a restart. */
+	persisted: boolean,
+};
+
 /**  No serial number on purpose: the copy-as-text output is meant to be shareable. */
 export type MemoryModule = {
 	locator: string | null,
@@ -1057,6 +1107,15 @@ export type PlannedOp = {
 	to: string,
 };
 
+/**  What applying a preset would change right now: the reviewed plan, and the ids the preset leaves alone. */
+export type PresetPlan = {
+	profileId: string,
+	/**  None when nothing is left to change. */
+	plan: TweakPlan | null,
+	/**  Ids skipped (missing, already applied or not applicable), in the preset's order. */
+	skipped: string[],
+};
+
 /**  How the privacy questions at the end of Setup are answered. */
 export type PrivacyLevel = 
 /**  Everything off (`ProtectYourPC` 3). */
@@ -1221,6 +1280,8 @@ export type ServiceInfo = {
 	managedBy: string | null,
 	/**  Set while the owning tweak is applied: why the start type can't be changed here. */
 	startTypeBlockedReason: string | null,
+	/**  Set when Optimizer refuses every action on this service (Windows needs it). The UI should grey out Start/Stop/Restart and the startup-type menu. */
+	actionsBlockedReason?: string | null,
 };
 
 /**  How a service starts, as the Service Control Manager reports it. */

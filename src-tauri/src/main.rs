@@ -17,6 +17,14 @@ fn main() {
         optimizer_lib::export_bindings();
         return;
     }
+    // Debug builds only: sets the MCP switches for a live test, then exits (see `mcp_dev_settings`).
+    #[cfg(debug_assertions)]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(at) = args.iter().position(|arg| arg == "--mcp-dev-settings") {
+            std::process::exit(optimizer_lib::mcp_dev_settings(&args[at + 1..]));
+        }
+    }
     // Started by "Restart as administrator": let the old window finish closing first, so the
     // single-instance check in `run()` doesn't hand control back to it.
     optimizer_lib::elevation::wait_for_previous_instance();

@@ -243,7 +243,20 @@ impl Store {
     /// Records a startup scan and reports what changed versus history.
     pub fn record_startup_scan(&mut self, now: u64, entries: &[Observed]) -> Result<StartupDiff> {
         let tx = self.conn.transaction()?;
+        let diff = Self::startup_scan_in(&tx, now, entries)?;
+        tx.commit()?;
+        Ok(diff)
+    }
 
+    /// The diff `record_startup_scan` would return right now, without saving anything.
+    pub fn preview_startup_scan(&mut self, now: u64, entries: &[Observed]) -> Result<StartupDiff> {
+        let tx = self.conn.transaction()?;
+        let diff = Self::startup_scan_in(&tx, now, entries)?;
+        tx.rollback()?;
+        Ok(diff)
+    }
+
+    fn startup_scan_in(tx: &rusqlite::Transaction<'_>, now: u64, entries: &[Observed]) -> Result<StartupDiff> {
         let existing_baseline: Option<u64> = tx
             .query_row("SELECT value FROM meta WHERE key = ?1", [BASELINE_KEY], |r| r.get::<_, String>(0))
             .optional()?
@@ -299,8 +312,6 @@ impl Store {
         for id in &gone {
             tx.execute("UPDATE startup_seen SET present = 0 WHERE id = ?1", [id])?;
         }
-        tx.commit()?;
-
         Ok(StartupDiff { baseline_at, is_baseline, seen, removed: gone.len() as u32 })
     }
 
@@ -671,6 +682,31 @@ mod tests {
         assert_eq!(d.seen["a"].first_seen, 1_000);
         assert_eq!(d.seen["b"].first_seen, 2_000);
         assert!(d.seen["b"].first_seen > d.baseline_at);
+    }
+
+    #[test]
+    fn a_preview_returns_the_diff_but_saves_nothing() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.record_startup_scan(1_000, &[obs("a", "h1")]).unwrap();
+        let p = s.preview_startup_scan(2_000, &[obs("a", "h1"), obs("b", "h2")]).unwrap();
+        assert!(!p.is_baseline);
+        assert_eq!(p.baseline_at, 1_000);
+        assert_eq!(p.seen["b"].first_seen, 2_000);
+        assert_eq!(p.removed, 0);
+        // Nothing was stored: b is still unseen, so a record at 3_000 is the first to see it.
+        let d = s.record_startup_scan(3_000, &[obs("a", "h1"), obs("b", "h2")]).unwrap();
+        assert_eq!(d.seen["b"].first_seen, 3_000);
+        assert_eq!(d.baseline_at, 1_000);
+    }
+
+    #[test]
+    fn a_preview_on_an_empty_store_does_not_set_the_baseline() {
+        let mut s = Store::open_in_memory().unwrap();
+        let p = s.preview_startup_scan(1_000, &[obs("a", "h1")]).unwrap();
+        assert!(p.is_baseline);
+        let d = s.record_startup_scan(2_000, &[obs("a", "h1")]).unwrap();
+        assert!(d.is_baseline);
+        assert_eq!(d.baseline_at, 2_000);
     }
 
     #[test]

@@ -7,7 +7,9 @@ mod tools;
 
 pub use activation::run_activation_script;
 
-use core_types::{AppError, SetupOverview, SetupProfile, SetupTool};
+use std::collections::{HashMap, HashSet};
+
+use core_types::{AppError, SetupOverview, SetupProfile, SetupTool, TweakAction, TweakChange, TweakInfo, TweakStatus};
 
 /// The presets (shown on the Tweaks page) and the tools (shown on the Setup page), in display order.
 pub fn overview() -> SetupOverview {
@@ -34,6 +36,35 @@ pub fn overview() -> SetupOverview {
             .collect(),
         activation_command: activation::MAS_COMMAND.to_owned(),
     }
+}
+
+/// What a preset would change right now, and the ids it leaves alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetSelection {
+    pub changes: Vec<TweakChange>,
+    pub skipped: Vec<String>,
+}
+
+/// Which of a preset's tweak ids to apply: walks `ids` in order, ignores repeats (the first wins), and puts an id that
+/// is missing from `tweaks`, already applied or not applicable on this PC into `skipped` (input order). Every other id
+/// becomes an Apply change, in input order. Port of `presetSelection` in ui/src/lib/setupText.ts.
+pub fn preset_selection(tweaks: &[TweakInfo], ids: &[String]) -> PresetSelection {
+    let status_of: HashMap<&str, TweakStatus> = tweaks.iter().map(|t| (t.id.as_str(), t.status)).collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut changes = Vec::new();
+    let mut skipped = Vec::new();
+    for id in ids {
+        if !seen.insert(id.as_str()) {
+            continue;
+        }
+        match status_of.get(id.as_str()) {
+            None | Some(TweakStatus::Applied | TweakStatus::NotApplicable) => skipped.push(id.clone()),
+            Some(TweakStatus::NotApplied | TweakStatus::Partial) => {
+                changes.push(TweakChange { id: id.clone(), action: TweakAction::Apply });
+            }
+        }
+    }
+    PresetSelection { changes, skipped }
 }
 
 /// Opens a known tool's web page in the default browser.
@@ -66,6 +97,78 @@ mod tests {
     use core_types::SetupToolGroup;
 
     use super::*;
+
+    /// A TweakInfo with only the id and status that the selection reads.
+    fn info(id: &str, status: TweakStatus) -> TweakInfo {
+        TweakInfo {
+            id: id.to_owned(),
+            category: core_types::TweakCategory::Privacy,
+            title: String::new(),
+            effect: String::new(),
+            risk: core_types::TweakRisk::Safe,
+            tradeoff: None,
+            note: None,
+            restart: core_types::RestartNeed::None,
+            source: core_types::TweakSource::Documented,
+            status,
+            not_applicable_reason: None,
+            changed_by_app: false,
+            drifted: false,
+            set_outside: false,
+            policy_override: None,
+            apply_blocked: None,
+            revert_blocked: None,
+            default_differs: false,
+            restored_default: false,
+            sets_policy: false,
+            conflicts_with: Vec::new(),
+            ops: Vec::new(),
+        }
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn sample() -> Vec<TweakInfo> {
+        vec![
+            info("a", TweakStatus::NotApplied),
+            info("b", TweakStatus::Applied),
+            info("c", TweakStatus::NotApplicable),
+            info("d", TweakStatus::Partial),
+        ]
+    }
+
+    fn change_ids(sel: &PresetSelection) -> Vec<&str> {
+        sel.changes.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn selection_applies_what_can_change_and_skips_the_rest() {
+        let sel = preset_selection(&sample(), &ids(&["a", "b", "c", "d", "zzz"]));
+        assert_eq!(change_ids(&sel), ["a", "d"]);
+        assert!(sel.changes.iter().all(|c| c.action == TweakAction::Apply));
+        assert_eq!(sel.skipped, ["b", "c", "zzz"]);
+    }
+
+    #[test]
+    fn selection_ignores_repeated_ids_and_keeps_input_order() {
+        let sel = preset_selection(&sample(), &ids(&["a", "a", "b", "b", "zzz", "zzz"]));
+        assert_eq!(change_ids(&sel), ["a"]);
+        assert_eq!(sel.skipped, ["b", "zzz"]);
+        let sel = preset_selection(&sample(), &ids(&["d", "zzz", "a", "c", "d", "b"]));
+        assert_eq!(change_ids(&sel), ["d", "a"]);
+        assert_eq!(sel.skipped, ["zzz", "c", "b"]);
+    }
+
+    #[test]
+    fn selection_of_nothing_or_of_an_empty_list_is_empty() {
+        let sel = preset_selection(&sample(), &[]);
+        assert!(sel.changes.is_empty() && sel.skipped.is_empty());
+        let sel = preset_selection(&[], &ids(&["a"]));
+        assert!(sel.changes.is_empty());
+        assert_eq!(sel.skipped, ["a"]);
+    }
 
     #[test]
     fn profile_ids_exist_in_catalog() {

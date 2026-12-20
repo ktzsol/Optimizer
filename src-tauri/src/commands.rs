@@ -8,7 +8,7 @@ use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
     ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
-    DiskDetail, DramTimings, LegalDoc, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
+    DiskDetail, DramTimings, LegalDoc, McpActivityEntry, McpStatus, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
 };
 use interrupts::{InterruptsContext, InterruptsService};
 use startup::StartupService;
@@ -529,20 +529,51 @@ pub async fn apply_tweak_plan(
     plan_id: String,
     restore_point: bool,
 ) -> Result<TweakRunResult, AppError> {
-    use tauri::Emitter;
     let service = Arc::clone(&service);
+    blocking(move || run_tweak_plan(&app, &service, &plan_id, restore_point)).await?
+}
+
+/// Runs a reviewed plan to the end (blocking): progress goes to the window, a refresh rate change arms its
+/// revert timer, and Explorer is restarted once when the run needs it. Shared by the app and by MCP, so no path
+/// can skip the display timer.
+pub(crate) fn run_tweak_plan(
+    app: &tauri::AppHandle,
+    service: &Arc<TweaksService>,
+    plan_id: &str,
+    restore_point: bool,
+) -> Result<TweakRunResult, AppError> {
+    use tauri::Emitter;
     let elevated = elevation::is_elevated();
+    let mut result = service.run_with_progress(&tweaks_context(), plan_id, restore_point, core_types::unix_now(), &mut |p| {
+        if let tweaks::TweakProgress::DisplayConfirm { confirm, .. } = &p {
+            arm_display_timer(app.clone(), Arc::clone(service), confirm.clone());
+        }
+        let _ = app.emit("tweak-progress", p);
+    })?;
+    finish_explorer(&mut result, || tweaks::explorer::restart(elevated));
+    Ok(result)
+}
+
+/// What applying a built-in preset would change right now, as a reviewed plan. Changes nothing. The preset rule
+/// (which ids are skipped) lives in the setup crate so the app and MCP share it.
+#[tauri::command]
+#[specta::specta]
+pub async fn plan_preset(service: State<'_, Arc<TweaksService>>, profile_id: String) -> Result<PresetPlan, AppError> {
+    let service = Arc::clone(&service);
     blocking(move || {
-        let timer_service = Arc::clone(&service);
-        let mut result =
-            service.run_with_progress(&tweaks_context(), &plan_id, restore_point, core_types::unix_now(), &mut |p| {
-                if let tweaks::TweakProgress::DisplayConfirm { confirm, .. } = &p {
-                    arm_display_timer(app.clone(), Arc::clone(&timer_service), confirm.clone());
-                }
-                let _ = app.emit("tweak-progress", p);
-            })?;
-        finish_explorer(&mut result, || tweaks::explorer::restart(elevated));
-        Ok(result)
+        let profile = setup::overview()
+            .profiles
+            .into_iter()
+            .find(|p| p.id == profile_id)
+            .ok_or_else(|| AppError::NotFound(format!("No preset with id {profile_id}.")))?;
+        let list = service.list(&tweaks_context(), tweaks::system::device_management())?;
+        let selection = setup::preset_selection(&list.tweaks, &profile.tweak_ids);
+        let plan = if selection.changes.is_empty() {
+            None
+        } else {
+            Some(service.plan(&tweaks_context(), selection.changes, core_types::unix_now())?)
+        };
+        Ok(PresetPlan { profile_id: profile.id, plan, skipped: selection.skipped })
     })
     .await?
 }
@@ -836,6 +867,47 @@ pub async fn legal_doc(app: tauri::AppHandle, doc: LegalDoc) -> Result<String, A
         std::fs::read_to_string(&path).map_err(|_| missing())
     })
     .await?
+}
+
+// ---- MCP (local AI agent server) -------------------------------------------------------------------------------------
+
+/// The MCP server's switches, token and endpoint.
+#[tauri::command]
+#[specta::specta]
+pub async fn mcp_status(mcp: State<'_, Arc<mcp::McpController>>) -> Result<McpStatus, AppError> {
+    Ok(mcp.status())
+}
+
+/// Turns the MCP server on or off. On binds 127.0.0.1 only; off closes the listener before returning.
+#[tauri::command]
+#[specta::specta]
+pub async fn mcp_set_enabled(mcp: State<'_, Arc<mcp::McpController>>, enabled: bool) -> Result<McpStatus, AppError> {
+    let mcp = Arc::clone(&mcp);
+    blocking(move || mcp.set_enabled(enabled)).await
+}
+
+/// Allows or forbids changes made through MCP. Takes effect on the agent's next call.
+#[tauri::command]
+#[specta::specta]
+pub async fn mcp_set_write_enabled(mcp: State<'_, Arc<mcp::McpController>>, enabled: bool) -> Result<McpStatus, AppError> {
+    let mcp = Arc::clone(&mcp);
+    blocking(move || mcp.set_write_enabled(enabled)).await
+}
+
+/// Makes a new token; agents holding the old one are locked out from their next request.
+#[tauri::command]
+#[specta::specta]
+pub async fn mcp_regenerate_token(mcp: State<'_, Arc<mcp::McpController>>) -> Result<McpStatus, AppError> {
+    let mcp = Arc::clone(&mcp);
+    blocking(move || mcp.regenerate_token()).await
+}
+
+/// The newest changes agents made through MCP (at most 100), newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn mcp_activity(mcp: State<'_, Arc<mcp::McpController>>, limit: u32) -> Result<Vec<McpActivityEntry>, AppError> {
+    let mcp = Arc::clone(&mcp);
+    blocking(move || mcp.activity(limit)).await
 }
 
 #[cfg(test)]

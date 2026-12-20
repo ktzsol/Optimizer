@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-set-write-enabled"
+description = "Enables the mcp_set_write_enabled command without any pre-configured scope."
+commands.allow = ["mcp_set_write_enabled"]
+
+[[permission]]
+identifier = "deny-mcp-set-write-enabled"
+description = "Denies the mcp_set_write_enabled command without any pre-configured scope."
+commands.deny = ["mcp_set_write_enabled"]

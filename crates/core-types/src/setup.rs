@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::TweakPlan;
+
 /// A built-in group of tweaks that can be pre-selected on the Tweaks page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -45,4 +47,15 @@ pub struct SetupOverview {
     pub profiles: Vec<SetupProfile>,
     pub tools: Vec<SetupTool>,
     pub activation_command: String,
+}
+
+/// What applying a preset would change right now: the reviewed plan, and the ids the preset leaves alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetPlan {
+    pub profile_id: String,
+    /// None when nothing is left to change.
+    pub plan: Option<TweakPlan>,
+    /// Ids skipped (missing, already applied or not applicable), in the preset's order.
+    pub skipped: Vec<String>,
 }

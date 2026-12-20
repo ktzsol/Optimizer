@@ -92,6 +92,20 @@ pub fn find(id: &str) -> Option<&'static Tweak> {
     all().find(|t| t.id == id)
 }
 
+/// Why an outside agent (MCP) may not apply or undo this tweak; None = allowed, or an unknown id (planning reports those).
+pub fn agent_refusal(id: &str) -> Option<&'static str> {
+    let tweak = find(id)?;
+    if tweak.category == core_types::TweakCategory::Security {
+        return Some("Security settings can only be changed in the app.");
+    }
+    if tweak.ops.iter().any(|op| matches!(op, Op::DisplayRefreshMax)) {
+        return Some(
+            "This tweak changes the refresh rate, which you must confirm on screen within 15 seconds, so it can only be applied or undone in the app.",
+        );
+    }
+    None
+}
+
 /// Tweak pairs that must never both be applied. Order inside a pair has no meaning.
 pub const EXCLUSIVE: &[(&str, &str)] = &[("performance.sysmain_off", "performance.memory_compression_keep")];
 
@@ -130,6 +144,23 @@ mod tests {
             && prefix.chars().all(|c| c.is_ascii_lowercase())
             && !rest.is_empty()
             && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }
+
+    #[test]
+    fn agents_may_not_touch_security_or_refresh_rate_tweaks() {
+        let security: Vec<&str> = all().filter(|t| t.category == TweakCategory::Security).map(|t| t.id).collect();
+        assert!(!security.is_empty());
+        for id in security {
+            assert_eq!(agent_refusal(id), Some("Security settings can only be changed in the app."), "{id}");
+        }
+        let refresh = agent_refusal("gaming.refresh_rate_max").expect("refused");
+        assert!(refresh.contains("refresh rate") && refresh.contains("15 seconds"), "{refresh}");
+        assert_eq!(agent_refusal("privacy.online_speech"), None);
+        assert_eq!(agent_refusal("no.such_tweak"), None);
+        for t in all().filter(|t| t.category != TweakCategory::Security) {
+            let has_refresh_op = t.ops.iter().any(|op| matches!(op, Op::DisplayRefreshMax));
+            assert_eq!(agent_refusal(t.id).is_some(), has_refresh_op, "{}", t.id);
+        }
     }
 
     #[test]

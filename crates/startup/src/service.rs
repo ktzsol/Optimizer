@@ -48,12 +48,13 @@ const V2_BASELINE_KEY: &str = "startup_baseline_v2";
 /// Bump the suffix whenever the allowlists (allowlist.rs) widen, so entries they newly list aren't flagged as new.
 const NOTED_BASELINE_KEY: &str = "startup_baseline_noted_3";
 
-/// Seconds at which the baseline stored under `key` was set; sets it to `now` if this is the first scan to read it.
-fn baseline_at(store: &Store, key: &str, now: u64) -> u64 {
+/// Seconds at which the baseline stored under `key` was set. If it isn't set yet the answer is `now`, and with `record`
+/// true it is stored as the baseline (the first recording scan to read it sets it); with `record` false nothing is written.
+fn baseline_at(store: &Store, key: &str, now: u64, record: bool) -> u64 {
     match store.meta_get(key) {
         Ok(Some(v)) => v.parse().unwrap_or(now),
         Ok(None) => {
-            if let Err(e) = store.meta_set(key, &now.to_string()) {
+            if record && let Err(e) = store.meta_set(key, &now.to_string()) {
                 eprintln!("could not record the startup baseline {key}: {e}");
             }
             now
@@ -564,12 +565,21 @@ impl StartupService {
     /// Scans every startup source, records the result and flags what's new or changed.
     pub fn scan(&self, elevated: bool) -> Result<StartupScan, AppError> {
         self.bump();
-        let r = self.scan_inner(elevated);
+        let r = self.scan_inner(elevated, true);
         self.bump();
         r
     }
 
-    fn scan_inner(&self, elevated: bool) -> Result<StartupScan, AppError> {
+    /// Same scan and the same flags, but records nothing: `startup_seen` and the baseline keys stay as they are.
+    /// For outside agents (MCP).
+    pub fn scan_without_recording(&self, elevated: bool) -> Result<StartupScan, AppError> {
+        self.bump();
+        let r = self.scan_inner(elevated, false);
+        self.bump();
+        r
+    }
+
+    fn scan_inner(&self, elevated: bool, record: bool) -> Result<StartupScan, AppError> {
         let now = core_types::unix_now();
         let (mut scanned, warnings) = scan::run(elevated);
 
@@ -577,10 +587,14 @@ impl StartupService {
             .iter()
             .map(|s| Observed { id: s.entry.id.clone(), name: s.entry.name.clone(), cmd_hash: s.cmd_hash.clone() })
             .collect();
-        let diff = lock(&self.store).record_startup_scan(now, &observed).map_err(internal)?;
+        let diff = {
+            let mut store = lock(&self.store);
+            if record { store.record_startup_scan(now, &observed) } else { store.preview_startup_scan(now, &observed) }
+                .map_err(internal)?
+        };
         let (v2_at, noted_at) = {
             let store = lock(&self.store);
-            (baseline_at(&store, V2_BASELINE_KEY, now), baseline_at(&store, NOTED_BASELINE_KEY, now))
+            (baseline_at(&store, V2_BASELINE_KEY, now, record), baseline_at(&store, NOTED_BASELINE_KEY, now, record))
         };
         apply_history(&mut scanned, &diff, now, v2_at, noted_at);
         // The one place entries are produced for `last`, so every later return path (toggle, bulk, undo) carries it.
@@ -1120,6 +1134,31 @@ mod tests {
     }
 
     #[test]
+    fn scanning_without_recording_leaves_the_history_alone() {
+        let service = StartupService::new(Store::open_in_memory().unwrap());
+        let a = service.scan_without_recording(false).unwrap();
+        let b = service.scan_without_recording(false).unwrap();
+        assert!(a.is_baseline && b.is_baseline, "nothing was recorded, so it is still the first scan");
+        {
+            let store = lock(&service.store);
+            assert_eq!(store.meta_get(V2_BASELINE_KEY).unwrap(), None);
+            assert_eq!(store.meta_get(NOTED_BASELINE_KEY).unwrap(), None);
+        }
+        assert_eq!(lock(&service.last).len(), b.entries.len(), "ids must still resolve for a toggle");
+
+        let recorded = service.scan(false).unwrap();
+        assert!(recorded.is_baseline);
+        let after = service.scan_without_recording(false).unwrap();
+        assert!(!after.is_baseline);
+        let ids = |s: &StartupScan| {
+            let mut v: Vec<_> = s.entries.iter().map(|e| e.id.clone()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids(&recorded), ids(&after));
+    }
+
+    #[test]
     fn ids_are_stable_between_scans() {
         let service = StartupService::new(Store::open_in_memory().unwrap());
         let a = service.scan(false).unwrap();
@@ -1144,8 +1183,8 @@ mod tests {
         let observed: Vec<Observed> =
             ids.iter().map(|i| Observed { id: (*i).into(), name: (*i).into(), cmd_hash: "h".into() }).collect();
         let diff = store.record_startup_scan(now, &observed).unwrap();
-        let v2_at = baseline_at(store, V2_BASELINE_KEY, now);
-        let noted_at = baseline_at(store, NOTED_BASELINE_KEY, now);
+        let v2_at = baseline_at(store, V2_BASELINE_KEY, now, true);
+        let noted_at = baseline_at(store, NOTED_BASELINE_KEY, now, true);
         for (e, id) in entries.iter_mut().zip(ids) {
             e.entry.id = (*id).into();
         }

@@ -119,6 +119,68 @@ fn status_word(status: ServiceStatus) -> &'static str {
     }
 }
 
+/// Shown for a service in the never-touch list (or an instance of a template in it).
+pub const NEVER_TOUCH_SERVICE: &str = "Windows needs this service, so Optimizer never changes it.";
+
+const NEEDS_ADMIN: &str = "Changing services needs administrator rights.";
+
+/// Whether Optimizer refuses every action on this service: the name, or for a per-user instance its template, is in
+/// the never-touch list.
+fn is_never_touch(name: &str) -> bool {
+    crate::allowlist::is_never_service(name)
+        || template_name(name, looks_like_instance(name)).is_some_and(crate::allowlist::is_never_service)
+}
+
+/// Why `action` is refused for this service right now; None = allowed. Mirrors the Services page menu.
+pub fn action_refusal(info: &ServiceInfo, action: ServiceAction, elevated: bool) -> Option<AppError> {
+    if !elevated {
+        return Some(AppError::NotElevated(NEEDS_ADMIN.to_owned()));
+    }
+    if let Some(reason) = &info.actions_blocked_reason {
+        return Some(AppError::Refused(reason.clone()));
+    }
+    let display = &info.display_name;
+    // A stopped service reports no accepted controls, so "isn't running" is checked before "doesn't accept a stop".
+    let stop_refusal = |runs: bool| {
+        if !runs {
+            Some(AppError::Refused(format!("{display} isn't running.")))
+        } else if !info.can_stop {
+            Some(AppError::Refused(format!("{display} doesn't accept a stop request.")))
+        } else {
+            None
+        }
+    };
+    match action {
+        ServiceAction::Start => match info.status {
+            ServiceStatus::Stopped if info.start_type == ServiceStartType::Disabled => {
+                Some(AppError::Refused(format!("{display} is disabled. Set another startup type first.")))
+            }
+            ServiceStatus::Stopped => None,
+            ServiceStatus::Running => Some(AppError::Refused(format!("{display} is already running."))),
+            other => Some(AppError::Refused(format!("{display} can't be started while it is {}.", status_word(other)))),
+        },
+        ServiceAction::Stop => stop_refusal(matches!(info.status, ServiceStatus::Running | ServiceStatus::Paused)),
+        ServiceAction::Restart => stop_refusal(info.status == ServiceStatus::Running),
+    }
+}
+
+/// Why a start-type change is refused right now; None = allowed.
+pub fn start_type_refusal(info: &ServiceInfo, elevated: bool) -> Option<AppError> {
+    if !elevated {
+        return Some(AppError::NotElevated(NEEDS_ADMIN.to_owned()));
+    }
+    if let Some(reason) = &info.actions_blocked_reason {
+        return Some(AppError::Refused(reason.clone()));
+    }
+    if let Some(reason) = &info.start_type_blocked_reason {
+        return Some(AppError::Refused(reason.clone()));
+    }
+    if matches!(info.start_type, ServiceStartType::Boot | ServiceStartType::System) {
+        return Some(AppError::Refused(format!("{} is a driver-level service; its startup type can't be changed here.", info.display_name)));
+    }
+    None
+}
+
 #[derive(Clone, Copy)]
 enum Verb {
     Start,
@@ -323,6 +385,7 @@ fn build_info(name: String, display_name: String, status: &SERVICE_STATUS_PROCES
         user_instance: status.dwServiceType.0 & SERVICE_USERSERVICE_INSTANCE != 0,
         managed_by: None,
         start_type_blocked_reason: None,
+        actions_blocked_reason: None,
     }
 }
 
@@ -505,6 +568,7 @@ impl StartupService {
     fn fill_owner(&self, info: &mut ServiceInfo) {
         info.managed_by = self.service_owner(&info.name);
         info.start_type_blocked_reason = self.service_owner_block(&info.name);
+        info.actions_blocked_reason = is_never_touch(&info.name).then(|| NEVER_TOUCH_SERVICE.to_owned());
     }
 
     fn info_by_name(&self, name: &str) -> Result<ServiceInfo, Fail> {
@@ -538,7 +602,8 @@ impl StartupService {
         Ok(ServicesList { services, elevated })
     }
 
-    /// Starts, stops or restarts one service and returns its new row. Never stops dependent services.
+    /// Starts, stops or restarts one service and returns its new row. Never stops dependent services. The same rules
+    /// as the Services page menu apply ([`action_refusal`]); a refused action touches nothing.
     pub fn service_action(&self, name: &str, action: ServiceAction, elevated: bool) -> Result<ServiceInfo, AppError> {
         if name.trim().is_empty() {
             return Err(AppError::NotFound("No service was named".to_owned()));
@@ -548,18 +613,33 @@ impl StartupService {
             ServiceAction::Stop => Verb::Stop,
             ServiceAction::Restart => Verb::Restart,
         };
+        let current = self.info_by_name(name).map_err(|fail| to_app_error(verb, &display_of(name), fail, elevated))?;
+        if let Some(refusal) = action_refusal(&current, action, elevated) {
+            return Err(refusal);
+        }
         run_action(name, action)
             .and_then(|()| self.info_by_name(name))
             .map_err(|fail| to_app_error(verb, &display_of(name), fail, elevated))
     }
 
-    /// Changes a service's start type. Refused, before touching the SCM, while the tweak that owns it is applied.
+    /// Changes a service's start type. Refused, before touching the SCM's configuration, while the tweak that owns it
+    /// is applied or when [`start_type_refusal`] says so.
     pub fn set_service_start_type(&self, name: &str, choice: StartTypeChoice, elevated: bool) -> Result<ServiceInfo, AppError> {
         if name.trim().is_empty() {
             return Err(AppError::NotFound("No service was named".to_owned()));
         }
-        if let Some(message) = self.service_owner_block(name) {
-            return Err(AppError::Refused(message));
+        let current = match self.info_by_name(name) {
+            Ok(info) => info,
+            Err(fail) => {
+                // A row that can't be read is still refused when its tweak owns it.
+                if let Some(message) = self.service_owner_block(name) {
+                    return Err(AppError::Refused(message));
+                }
+                return Err(to_app_error(Verb::ChangeType, &display_of(name), fail, elevated));
+            }
+        };
+        if let Some(refusal) = start_type_refusal(&current, elevated) {
+            return Err(refusal);
         }
         let (raw, delayed) = choice_to_scm(choice);
         svc::write_start_type(name, raw, delayed)
@@ -725,6 +805,126 @@ mod tests {
         assert!(matches!(&err, AppError::Refused(m) if m == BLOCK), "{err:?}");
     }
 
+    fn row(status: ServiceStatus, start_type: ServiceStartType, can_stop: bool) -> ServiceInfo {
+        ServiceInfo {
+            name: "demo".to_owned(),
+            display_name: "Demo Service".to_owned(),
+            description: None,
+            status,
+            pid: None,
+            start_type,
+            can_stop,
+            user_instance: false,
+            managed_by: None,
+            start_type_blocked_reason: None,
+            actions_blocked_reason: None,
+        }
+    }
+
+    fn refused(e: Option<AppError>) -> String {
+        match e {
+            Some(AppError::Refused(m)) => m,
+            other => panic!("expected Refused, got {other:?}"),
+        }
+    }
+
+    const ALL_ACTIONS: [ServiceAction; 3] = [ServiceAction::Start, ServiceAction::Stop, ServiceAction::Restart];
+
+    #[test]
+    fn actions_need_administrator_rights_first() {
+        let mut info = row(ServiceStatus::Running, ServiceStartType::Automatic, true);
+        info.actions_blocked_reason = Some(NEVER_TOUCH_SERVICE.to_owned());
+        for action in ALL_ACTIONS {
+            assert_eq!(action_refusal(&info, action, false), Some(AppError::NotElevated("Changing services needs administrator rights.".to_owned())));
+        }
+        assert_eq!(start_type_refusal(&info, false), Some(AppError::NotElevated("Changing services needs administrator rights.".to_owned())));
+    }
+
+    #[test]
+    fn a_blocked_service_refuses_every_action_with_its_reason() {
+        let mut info = row(ServiceStatus::Running, ServiceStartType::Automatic, true);
+        info.actions_blocked_reason = Some(NEVER_TOUCH_SERVICE.to_owned());
+        for action in ALL_ACTIONS {
+            assert_eq!(refused(action_refusal(&info, action, true)), NEVER_TOUCH_SERVICE);
+        }
+        assert_eq!(refused(start_type_refusal(&info, true)), NEVER_TOUCH_SERVICE);
+    }
+
+    #[test]
+    fn start_is_allowed_only_for_a_stopped_service_that_is_not_disabled() {
+        let start = |status, start_type| action_refusal(&row(status, start_type, false), ServiceAction::Start, true);
+        assert_eq!(start(ServiceStatus::Stopped, ServiceStartType::Manual), None);
+        assert_eq!(start(ServiceStatus::Stopped, ServiceStartType::Automatic), None);
+        assert_eq!(refused(start(ServiceStatus::Stopped, ServiceStartType::Disabled)), "Demo Service is disabled. Set another startup type first.");
+        assert_eq!(refused(start(ServiceStatus::Running, ServiceStartType::Manual)), "Demo Service is already running.");
+        assert_eq!(refused(start(ServiceStatus::StartPending, ServiceStartType::Manual)), "Demo Service can't be started while it is starting.");
+        assert_eq!(refused(start(ServiceStatus::Paused, ServiceStartType::Manual)), "Demo Service can't be started while it is paused.");
+        assert_eq!(refused(start(ServiceStatus::StopPending, ServiceStartType::Manual)), "Demo Service can't be started while it is stopping.");
+    }
+
+    #[test]
+    fn stop_needs_a_running_or_paused_service_that_accepts_it() {
+        let stop = |status, can_stop| action_refusal(&row(status, ServiceStartType::Manual, can_stop), ServiceAction::Stop, true);
+        assert_eq!(stop(ServiceStatus::Running, true), None);
+        assert_eq!(stop(ServiceStatus::Paused, true), None);
+        assert_eq!(refused(stop(ServiceStatus::Running, false)), "Demo Service doesn't accept a stop request.");
+        assert_eq!(refused(stop(ServiceStatus::Paused, false)), "Demo Service doesn't accept a stop request.");
+        // A stopped service accepts no controls; the useful message is that it isn't running.
+        assert_eq!(refused(stop(ServiceStatus::Stopped, false)), "Demo Service isn't running.");
+        assert_eq!(refused(stop(ServiceStatus::StopPending, true)), "Demo Service isn't running.");
+    }
+
+    #[test]
+    fn restart_needs_a_running_service_that_accepts_a_stop() {
+        let restart = |status, can_stop| action_refusal(&row(status, ServiceStartType::Manual, can_stop), ServiceAction::Restart, true);
+        assert_eq!(restart(ServiceStatus::Running, true), None);
+        assert_eq!(refused(restart(ServiceStatus::Running, false)), "Demo Service doesn't accept a stop request.");
+        assert_eq!(refused(restart(ServiceStatus::Paused, true)), "Demo Service isn't running.");
+        assert_eq!(refused(restart(ServiceStatus::Stopped, false)), "Demo Service isn't running.");
+    }
+
+    #[test]
+    fn start_type_changes_are_refused_for_owned_and_driver_level_services() {
+        let ok = row(ServiceStatus::Stopped, ServiceStartType::Manual, false);
+        assert_eq!(start_type_refusal(&ok, true), None);
+        for t in [ServiceStartType::Automatic, ServiceStartType::AutomaticDelayed, ServiceStartType::Disabled, ServiceStartType::Unknown] {
+            assert_eq!(start_type_refusal(&row(ServiceStatus::Running, t, true), true), None, "{t:?}");
+        }
+        let mut owned = ok.clone();
+        owned.start_type_blocked_reason = Some(BLOCK.to_owned());
+        assert_eq!(refused(start_type_refusal(&owned, true)), BLOCK);
+        for t in [ServiceStartType::Boot, ServiceStartType::System] {
+            let msg = refused(start_type_refusal(&row(ServiceStatus::Running, t, true), true));
+            assert_eq!(msg, "Demo Service is a driver-level service; its startup type can't be changed here.");
+        }
+    }
+
+    #[test]
+    fn never_touch_covers_names_and_instances_of_listed_templates() {
+        assert!(is_never_touch("RpcSs"));
+        assert!(is_never_touch("rpcss"));
+        assert!(is_never_touch("Winmgmt_1a2b3"), "an instance of a listed template");
+        assert!(!is_never_touch("Winmgmt_zzzz"), "not an instance suffix");
+        assert!(!is_never_touch("lmhosts"));
+        assert!(!is_never_touch("foo_1a2b3"));
+    }
+
+    #[test]
+    fn fill_owner_blocks_actions_on_never_touch_services_only() {
+        let service = new_service();
+        let mut info = row(ServiceStatus::Running, ServiceStartType::Automatic, true);
+        info.name = "RpcSs".to_owned();
+        service.fill_owner(&mut info);
+        assert_eq!(info.actions_blocked_reason.as_deref(), Some(NEVER_TOUCH_SERVICE));
+        assert_eq!(info.start_type_blocked_reason, None, "that field stays tweak-ownership only");
+        info.name = "Winmgmt_1a2b3".to_owned();
+        service.fill_owner(&mut info);
+        assert_eq!(info.actions_blocked_reason.as_deref(), Some(NEVER_TOUCH_SERVICE));
+        info.name = "lmhosts".to_owned();
+        service.fill_owner(&mut info);
+        assert_eq!(info.actions_blocked_reason, None);
+    }
+
     #[test]
     fn empty_names_are_not_found() {
         let service = new_service();
@@ -835,6 +1035,10 @@ mod tests {
             set(StartTypeChoice::Manual).unwrap();
         }
 
+        if original.status != ServiceStatus::Running {
+            // Stop is refused while the service isn't running, so get it running first.
+            act(ServiceAction::Start).expect("start first");
+        }
         let info = act(ServiceAction::Stop).expect("stop");
         assert_eq!(info.status, ServiceStatus::Stopped);
         assert_eq!(info.pid, None);

@@ -67,6 +67,10 @@ pub struct ServiceInfo {
     pub managed_by: Option<String>,
     /// Set while the owning tweak is applied: why the start type can't be changed here.
     pub start_type_blocked_reason: Option<String>,
+    /// Set when Optimizer refuses every action on this service (Windows needs it). The UI should grey out Start/Stop/Restart and the startup-type menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub actions_blocked_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -58,6 +58,7 @@
     "allow-plan-tweaks",
     "allow-plan-revert-all-tweaks",
     "allow-apply-tweak-plan",
+    "allow-plan-preset",
     "allow-keep-display-mode",
     "allow-revert-display-mode",
     "allow-tweak-history",
@@ -81,6 +82,11 @@
     "allow-remove-answer-file",
     "allow-own-installer",
     "allow-store-health",
-    "allow-legal-doc"
+    "allow-legal-doc",
+    "allow-mcp-status",
+    "allow-mcp-set-enabled",
+    "allow-mcp-set-write-enabled",
+    "allow-mcp-regenerate-token",
+    "allow-mcp-activity"
   ]
 }
