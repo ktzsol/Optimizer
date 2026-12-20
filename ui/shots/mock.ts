@@ -5,6 +5,7 @@
 // URL contract (see capture.mjs for the runner):
 //   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1  &mcp=on|off (default on: MCP server running)
 //   &fail=<command>,<command>...  those commands reject with "Simulated failure"
+//   &install=none  no Windows install USB is connected (Setup's install-USB panel lists its tools instead of drives)
 //   &gpu=none  no GPU reading at all (every live GPU value is null, gpuSupported false)
 //   &sensors=<SensorAccess>  forces the processor and memory sensor status of cpu_details / memory_details
 //              (ok | notElevated | pawnIoMissing | unsupported | busy | failed); every reading that needs it is null then,
@@ -12,11 +13,14 @@
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
 // Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm
+//   | type:<css>|<text> (sets a text field's value the way typing does; the preview of the install-USB form is debounced, so wait ~600 ms after)
 //   | css:<rule> (adds one CSS rule to the page, e.g. css:.sec-perf>.sec-tip{display:flex} to show a :hover-only tooltip; the rule may not contain ';')
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
 // and, on a failed step, data-shots-error.
 
 import type {
+  AnswerFileOptions,
+  AnswerFileWritten,
   AppSettings,
   CleanupCategoryInfo,
   CleanupCategoryResult,
@@ -34,15 +38,18 @@ import type {
   EthernetSettings,
   GpuSensors,
   HardwareInventory,
+  InstallDrive,
   InterruptInventory,
   JournalEntry,
   McpActivityEntry,
   LargeFile,
+  LocaleChoice,
   McpStatus,
   MemoryDetails,
   NetAdapter,
   NodeChildren,
   NetworkStatus,
+  OwnInstaller,
   PingResponse,
   PresetPlan,
   ProcessInfo,
@@ -82,6 +89,7 @@ const ELEVATED = params.get("elevated") !== "0";
 const MCP = params.get("mcp") !== "off";
 const FAIL = new Set((params.get("fail") ?? "").split(",").map((c) => c.trim()).filter(Boolean));
 const NO_GPU = params.get("gpu") === "none";
+const NO_INSTALL_DRIVES = params.get("install") === "none";
 const SENSORS_PARAM = params.get("sensors");
 const SENSOR_STATUSES: SensorAccess[] = ["ok", "notElevated", "pawnIoMissing", "unsupported", "busy", "failed"];
 /** Status of the processor and memory sensors: forced by &sensors=, else by the elevation. */
@@ -1412,9 +1420,74 @@ const SETUP_OVERVIEW: SetupOverview = {
     { id: "chipset-amd", name: "AMD chipset drivers", purpose: "Chipset and power-plan drivers for AMD boards.", url: "https://www.amd.com/en/support", group: "chipset" },
     { id: "ninite", name: "Ninite", purpose: "Installs common apps in one go.", url: "https://ninite.com", group: "apps" },
     { id: "rufus", name: "Rufus", purpose: "Creates a bootable Windows install USB.", url: "https://rufus.ie", group: "installMedia" },
+    { id: "media-creation", name: "Media Creation Tool", purpose: "Downloads Windows and puts it on a USB stick.", url: "https://www.microsoft.com/software-download/windows11", group: "installMedia" },
+    { id: "chipset-intel", name: "Intel chipset drivers", purpose: "Chipset INF files for Intel boards.", url: "https://www.intel.com/content/www/us/en/download-center/home.html", group: "chipset" },
+    { id: "mas", name: "Microsoft Activation Scripts", purpose: "Opens a menu in PowerShell where you choose how to activate Windows.", url: "https://example.invalid/activation-scripts/with/a/rather/long/address/that/has/to/wrap", group: "activation" },
   ],
   activationCommand: "irm https://example.invalid/activate | iex",
 };
+
+// The install USB panel: two sticks (one with our answer file and installer, one with another tool's file) and the form's fixtures.
+const INSTALL_DRIVES: InstallDrive[] = [
+  { id: "E:", label: "ESD-USB", fs: "FAT32", removable: true, free: 3.2 * GB, answerFile: "ours", creatorAnswerFile: false, languages: ["en-US"], installer: true },
+  { id: "F:", label: "WIN11_X64", fs: "NTFS", removable: true, free: 11 * GB, answerFile: "other", creatorAnswerFile: true, languages: ["en-US", "de-DE"], installer: false },
+];
+
+const ANSWER_LOCALES: LocaleChoice[] = [
+  ["en-US", "English (United States)", true],
+  ["en-GB", "English (United Kingdom)", true],
+  ["de-DE", "German (Germany)", true],
+  ["fr-FR", "French (France)", true],
+  ["es-ES", "Spanish (Spain, International Sort)", true],
+  ["hu-HU", "Hungarian (Hungary)", true],
+  ["sv-SE", "Swedish (Sweden)", true],
+  ["en-AU", "English (Australia)", false],
+  ["de-AT", "German (Austria)", false],
+].map(([tag, name, displayLanguage]) => ({ tag: String(tag), name: String(name), displayLanguage: displayLanguage === true }));
+
+/** A preview with a few very long unbroken lines, so the wrapping inside the card can be seen. */
+function answerFilePreview(options: AnswerFileOptions): string {
+  const lines = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<unattend xmlns="urn:schemas-microsoft-com:unattend">',
+    '  <settings pass="oobeSystem">',
+    '    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">',
+    "      <UserAccounts>",
+    "        <LocalAccounts>",
+    "          <LocalAccount>",
+    `            <Name>${options.accountName}</Name>`,
+    "            <Group>Administrators</Group>",
+    "          </LocalAccount>",
+    "        </LocalAccounts>",
+    "      </UserAccounts>",
+    "      <FirstLogonCommands>",
+    "        <SynchronousCommand>",
+    "          <CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -File D:\\OptimizerSetup\\Install-Optimizer-With-A-Very-Long-File-Name-That-Cannot-Break-Anywhere-1.4.2-x64-setup.ps1</CommandLine>",
+    "        </SynchronousCommand>",
+    "      </FirstLogonCommands>",
+    "    </component>",
+    "  </settings>",
+    "</unattend>",
+  ];
+  for (let i = 0; i < 24; i++) lines.push(`<!-- padding line ${i + 1} so the preview is taller than its bounded height -->`);
+  return lines.join("\n");
+}
+
+// The write takes 30 s in the mock (shortened by fast=<n>), so a shot can be taken inside it.
+let installDrives: InstallDrive[] = INSTALL_DRIVES.map((d) => ({ ...d }));
+function writeAnswerFileMock(a: Record<string, unknown> | undefined): Promise<AnswerFileWritten> {
+  const id = String(a?.driveId ?? "E:");
+  return new Promise((resolve) =>
+    realSetTimeout(() => {
+      installDrives = installDrives.map((d) => (d.id === id ? { ...d, answerFile: "ours" } : d));
+      resolve({
+        paths: [`${id}\\autounattend.xml`, `${id}\\unattend.xml`],
+        backupPaths: a?.replaceOther === true ? [`${id}\\autounattend.backup.xml`] : [],
+        installerPath: (a?.options as AnswerFileOptions | undefined)?.installOptimizer ? `${id}\\OptimizerSetup\\Optimizer-1.4.2-setup.exe` : null,
+      });
+    }, 30000 / FAST),
+  );
+}
 
 const STARTUP_HAND: StartupEntry[] = [
     {
@@ -1949,6 +2022,17 @@ const HANDLERS: Record<string, Handler> = {
   usb_watch_active: () => true,
   list_services: (): ServicesList => ({ services: SERVICES, elevated: ELEVATED }),
   get_setup_overview: () => SETUP_OVERVIEW,
+  open_setup_tool: () => null,
+  run_activation_script: () => null,
+  list_install_drives: () => (NO_INSTALL_DRIVES ? [] : installDrives.map((d) => ({ ...d }))),
+  list_answer_file_locales: () => ANSWER_LOCALES,
+  own_installer: (): OwnInstaller => ({ version: "1.4.2", size: 38 * 1024 * 1024 }),
+  preview_answer_file: (a) => answerFilePreview(a?.options as AnswerFileOptions),
+  write_answer_file: (a) => writeAnswerFileMock(a),
+  remove_answer_file: (a) => {
+    installDrives = installDrives.map((d) => (d.id === a?.driveId ? { ...d, answerFile: d.answerFile === "ours" ? "none" : d.answerFile, installer: false } : d));
+    return null;
+  },
   scan_startup: () => STARTUP_SCAN,
   usb_topology: () => USB_TOPOLOGY,
   control_service: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
@@ -2153,6 +2237,15 @@ async function runStep(step: string): Promise<void> {
     case "show":
       need<HTMLElement>(rest).scrollIntoView({ block: "start" });
       break;
+    case "type": {
+      const j = rest.indexOf("|");
+      if (j < 0) throw new Error(`bad type step (type:<css>|<text>): ${step}`);
+      const el = need<HTMLInputElement>(rest.slice(0, j));
+      // React tracks the value itself: go through the native setter so its change event fires.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, rest.slice(j + 1));
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      break;
+    }
     case "css": {
       const style = document.createElement("style");
       style.textContent = rest;

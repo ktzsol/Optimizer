@@ -2,13 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { commands, type AnswerFileWritten, type InstallDrive, type InstallEdition, type LocaleChoice, type OwnInstaller, type PrivacyLevel, type SetupTool } from "../bindings";
 import { describeError } from "../lib/errors";
 import { answerFileNote, answerFileOptions, driveLine, FALLBACK_COMMANDS, firstPhaseNotes, installerLine, pickDrive, pickLanguage, writeWarnings } from "../lib/installMedia";
-import { AlertDialog } from "./AlertDialog";
+import ContextMenu from "./ContextMenu";
+import { SetupToolList } from "./SetupToolList";
+import { Button, Card, Checkbox, Chip, Dialog, Group, GroupRow, Notice, ProgressBar, Select, TextField, useContextMenu } from "./ui";
 
 interface Props {
   /** Tools that make an install USB (Setup tool group `installMedia`). */
   tools: SetupTool[];
   toolErrors: Record<string, string>;
   onOpenTool: (id: string) => void;
+}
+
+/** The Remove button's label for a drive that offers one. */
+function removeLabel(d: InstallDrive): string {
+  return d.answerFile === "ours" ? "Remove answer file" : "Remove installer";
 }
 
 /** Setup page panel: puts an answer file on a Windows install USB so the next install uses a local account. */
@@ -49,6 +56,9 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
   const [removedFrom, setRemovedFrom] = useState<string | null>(null);
   const [removedWhat, setRemovedWhat] = useState("the answer files");
   const [actionError, setActionError] = useState<string | null>(null);
+  // A drive row that offers a Remove button also offers it in a menu; the target is the drive id.
+  const driveMenu = useContextMenu<string>();
+  const { target: driveMenuTarget, close: closeDriveMenu } = driveMenu;
 
   const refresh = useCallback(async () => {
     setLoadingDrives(true);
@@ -189,35 +199,35 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
     }
   }
 
+  const menuDrive = driveMenuTarget ? drives?.find((d) => d.id === driveMenuTarget.value) : undefined;
+
   return (
-    <div className="panel spaced">
-      <h2>
-        Prepare a Windows install USB
-        <span className="chip">Optional</span>
-      </h2>
+    <Card className="install-media" title="Prepare a Windows install USB" status={<Chip>Optional</Chip>}>
       <p className="muted-inline">
         For your next clean install. Adds one small file to a Windows install USB so setup creates a local account and skips the Microsoft
         account sign-in. Nothing on this PC changes.
       </p>
       {!open && (
         <div className="actions">
-          <button type="button" className="button small primary" onClick={() => setOpen(true)}>
+          <Button size="small" variant="primary" onClick={() => setOpen(true)}>
             Set up&hellip;
-          </button>
+          </Button>
         </div>
       )}
 
       {open && (
         <>
           <h3>1. Windows setup</h3>
-          <label className="check-row">
-            <input type="checkbox" checked={chooseLocale} onChange={(e) => setChooseLocale(e.currentTarget.checked)} />
-            Choose language, region and keyboard here
-          </label>
+          <Checkbox
+            id="install-locale"
+            label="Choose language, region and keyboard here"
+            checked={chooseLocale}
+            onChange={(e) => setChooseLocale(e.currentTarget.checked)}
+          />
           {chooseLocale && (
             <div className="install-form">
               <label htmlFor="install-language">Display language</label>
-              <select
+              <Select
                 id="install-language"
                 value={language}
                 onChange={(e) => {
@@ -232,9 +242,9 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
                       {l.name}
                     </option>
                   ))}
-              </select>
+              </Select>
               <label htmlFor="install-region">Region format</label>
-              <select
+              <Select
                 id="install-region"
                 value={region}
                 onChange={(e) => {
@@ -247,9 +257,9 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
                     {l.name}
                   </option>
                 ))}
-              </select>
+              </Select>
               <label htmlFor="install-keyboard">Keyboard</label>
-              <select
+              <Select
                 id="install-keyboard"
                 value={keyboard}
                 onChange={(e) => {
@@ -262,7 +272,7 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
                     {l.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
           <fieldset className="install-choices">
@@ -274,21 +284,23 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
                 ["pro", "Windows 11 Pro"],
               ] as const
             ).map(([value, text]) => (
-              <label key={value} className="check-row">
+              <label key={value} className="check">
                 <input type="radio" name="install-edition" checked={edition === value} onChange={() => setEdition(value)} />
                 {text}
               </label>
             ))}
           </fieldset>
-          <label className="check-row">
-            <input type="checkbox" checked={acceptLicense} onChange={(e) => setAcceptLicense(e.currentTarget.checked)} />
-            Accept the Microsoft licence terms for me
-          </label>
+          <Checkbox
+            id="install-license"
+            label="Accept the Microsoft licence terms for me"
+            checked={acceptLicense}
+            onChange={(e) => setAcceptLicense(e.currentTarget.checked)}
+          />
 
           <h3>2. Account</h3>
           <div className="install-form">
             <label htmlFor="install-account">Account name</label>
-            <input
+            <TextField
               id="install-account"
               type="text"
               maxLength={20}
@@ -298,7 +310,7 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
               onChange={(e) => setAccount(e.currentTarget.value)}
             />
             <label htmlFor="install-computer">PC name (optional)</label>
-            <input
+            <TextField
               id="install-computer"
               type="text"
               maxLength={15}
@@ -310,7 +322,7 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
             />
             <label htmlFor="install-password">Password (optional)</label>
             <div className="install-password">
-              <input
+              <TextField
                 id="install-password"
                 type={showPassword ? "text" : "password"}
                 maxLength={127}
@@ -319,9 +331,9 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
                 value={password}
                 onChange={(e) => setPassword(e.currentTarget.value)}
               />
-              <button type="button" className="button small" aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
+              <Button size="small" aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
                 {showPassword ? "Hide" : "Show"}
-              </button>
+              </Button>
             </div>
           </div>
           <p className="muted">
@@ -331,25 +343,27 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
           </p>
 
           <h3>3. Skips</h3>
-          <label className="check-row">
-            <input type="checkbox" checked={skipNetwork} onChange={(e) => setSkipNetwork(e.currentTarget.checked)} />
-            Skip the Wi-Fi screen during setup (connect after you sign in)
-          </label>
+          <Checkbox
+            id="install-skip-network"
+            label="Skip the Wi-Fi screen during setup (connect after you sign in)"
+            checked={skipNetwork}
+            onChange={(e) => setSkipNetwork(e.currentTarget.checked)}
+          />
           <fieldset className="install-choices">
             <legend>Privacy settings</legend>
-            <label className="check-row">
+            <label className="check">
               <input type="radio" name="install-privacy" checked={privacy === "off"} onChange={() => setPrivacy("off")} />
               Turn everything off
             </label>
-            <label className="check-row">
+            <label className="check">
               <input type="radio" name="install-privacy" checked={privacy === "recommended"} onChange={() => setPrivacy("recommended")} />
               Use Microsoft&rsquo;s recommended settings
             </label>
           </fieldset>
           {optionError && (
-            <p role="alert" className="notice error">
+            <Notice tone="error" role="alert">
               {optionError}
-            </p>
+            </Notice>
           )}
           <ul className="muted install-notes">
             {notes.map((n) => (
@@ -361,9 +375,9 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
               <summary>Show the answer file</summary>
               <pre className="install-xml">{xml}</pre>
               <div className="actions">
-                <button type="button" className="button small" onClick={copyXml}>
+                <Button size="small" onClick={copyXml}>
                   {copied ? "Copied" : "Copy"}
-                </button>
+                </Button>
                 <span className="muted-inline">
                   To place it yourself, save this as autounattend.xml in the top folder of the install USB, and a second copy there named unattend.xml.
                 </span>
@@ -372,42 +386,26 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
           )}
 
           <h3>4. Optimizer</h3>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={installOptimizer && own != null}
-              disabled={own == null}
-              onChange={(e) => setInstallOptimizer(e.currentTarget.checked)}
-            />
-            {own ? `Install Optimizer ${own.version} automatically at the first sign-in` : "Install Optimizer automatically at the first sign-in"}
-          </label>
+          <Checkbox
+            id="install-optimizer"
+            label={own ? `Install Optimizer ${own.version} automatically at the first sign-in` : "Install Optimizer automatically at the first sign-in"}
+            checked={installOptimizer && own != null}
+            disabled={own == null}
+            onChange={(e) => setInstallOptimizer(e.currentTarget.checked)}
+          />
           {own === null && <p className="muted install-wrap">{installerLine(null)}</p>}
           {own != null && installOptimizer && <p className="muted install-wrap">{installerLine(own)}</p>}
 
           <h3>5. Install USB</h3>
           {drivesError && (
-            <p role="alert" className="notice error">
+            <Notice tone="error" role="alert">
               {drivesError}
-            </p>
+            </Notice>
           )}
           {drives !== null && drives.length === 0 && (
             <>
               <p>No Windows install USB found. Make one with either tool below, plug it in, then choose Refresh.</p>
-              {tools.map((t) => (
-                <div key={t.id}>
-                  <p>
-                    <strong>{t.name}</strong> <span className="muted-inline">{t.purpose}</span>{" "}
-                    <button type="button" className="button small" title={t.url} onClick={() => onOpenTool(t.id)}>
-                      Open
-                    </button>
-                  </p>
-                  {toolErrors[t.id] && (
-                    <p role="alert" className="notice error">
-                      {toolErrors[t.id]}
-                    </p>
-                  )}
-                </div>
-              ))}
+              {tools.length > 0 && <SetupToolList tools={tools} toolErrors={toolErrors} onOpenTool={onOpenTool} />}
               <p className="muted">
                 In Rufus, leave the &ldquo;Windows User Experience&rdquo; boxes unticked; this file does that job. Drives that hold several
                 ISO files (such as Ventoy) aren&rsquo;t supported.
@@ -415,67 +413,83 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
             </>
           )}
           {drives !== null && drives.length > 0 && (
-            <ul className="install-drives">
+            <Group className="install-drives">
               {drives.map((d) => {
                 const note = answerFileNote(d);
+                const removable = d.answerFile === "ours" || d.installer;
+                const bound = driveMenu.bind(d.id);
                 return (
-                  <li key={d.id} className="install-drive">
-                    <label className="check-row">
-                      <input type="radio" name="install-drive" checked={selected === d.id} disabled={busy} onChange={() => setSelected(d.id)} />
-                      {driveLine(d)}
-                      {note && <span className="chip">{note}</span>}
-                    </label>
-                    {(d.answerFile === "ours" || d.installer) && (
-                      <button
-                        type="button"
-                        className="button small"
+                  <GroupRow
+                    key={d.id}
+                    className={`install-drive${driveMenuTarget?.value === d.id ? " menu" : ""}`}
+                    data-drive={d.id}
+                    {...(removable
+                      ? { role: "group", "aria-label": driveLine(d), tabIndex: 0, onContextMenu: bound.onContextMenu, onKeyDown: bound.onKeyDown }
+                      : {})}
+                    label={
+                      <label className="check">
+                        <input type="radio" name="install-drive" checked={selected === d.id} disabled={busy} onChange={() => setSelected(d.id)} />
+                        {driveLine(d)}
+                        {note && <Chip>{note}</Chip>}
+                      </label>
+                    }
+                  >
+                    {removable ? (
+                      <Button
+                        size="small"
                         disabled={busy}
                         title={d.installer && d.answerFile === "ours" ? "Removes the answer files and the OptimizerSetup folder Optimizer put there" : undefined}
                         onClick={() => void remove(d.id)}
                       >
-                        {d.answerFile === "ours" ? "Remove answer file" : "Remove installer"}
-                      </button>
-                    )}
-                  </li>
+                        {removeLabel(d)}
+                      </Button>
+                    ) : null}
+                  </GroupRow>
                 );
               })}
-            </ul>
+            </Group>
           )}
           {drive && drive.installer && !installOptimizer && (
             <p className="muted">This USB carries an Optimizer installer from an earlier write. Writing now removes it.</p>
           )}
           <div className="actions">
-            <button type="button" className="button small primary" disabled={busy || confirm || !drive || xml === null} onClick={() => setConfirm(true)}>
+            <Button size="small" variant="primary" disabled={busy || confirm || !drive || xml === null} onClick={() => setConfirm(true)}>
               {progress?.kind === "write" ? `Writing to ${progress.drive}` : drive ? `Write to ${drive.id}` : "Write to USB"}&hellip;
-            </button>
-            <button type="button" className="button small" disabled={busy || loadingDrives} onClick={() => void refresh()}>
+            </Button>
+            <Button size="small" disabled={busy || loadingDrives} onClick={() => void refresh()}>
               {loadingDrives ? "Looking…" : "Refresh"}
-            </button>
+            </Button>
             {xml === null && !optionError && <span className="muted-inline">Enter an account name first.</span>}
             {xml !== null && drives !== null && drives.length > 1 && !drive && <span className="muted-inline">Pick a drive.</span>}
           </div>
 
           {progress !== null && (
-            <div role="status" aria-live="polite" className="notice install-progress">
-              <div className="install-progress-bar" aria-hidden="true">
-                <span />
-              </div>
+            <Notice tone="info" role="status" aria-live="polite" className="install-progress">
+              <ProgressBar
+                value={null}
+                aria-label={progress.kind === "write" ? `Writing to ${progress.drive}` : `Removing from ${progress.drive}`}
+              />
               <p>
                 {progress.kind === "write"
                   ? `Writing to ${progress.drive}…${installOptimizer && own != null ? " Copying the Optimizer installer can take a few seconds." : ""} Don't unplug the USB.`
                   : `Removing from ${progress.drive}…`}
               </p>
-            </div>
+            </Notice>
           )}
 
           {confirm && drive && (
-            <AlertDialog labelledBy="install-confirm" onCancel={() => setConfirm(false)} className="notice confirm">
-              <p id="install-confirm">
-                <strong>
-                  Add the answer file to {drive.id}
-                  {drive.label ? ` (${drive.label})` : ""}?
-                </strong>
-              </p>
+            <Dialog
+              title={`Add the answer file to ${drive.id}${drive.label ? ` (${drive.label})` : ""}?`}
+              onCancel={() => setConfirm(false)}
+              actions={
+                <>
+                  <Button variant="primary" onClick={() => void write()}>
+                    Write
+                  </Button>
+                  <Button onClick={() => setConfirm(false)}>Cancel</Button>
+                </>
+              }
+            >
               <p>
                 This writes two small files, autounattend.xml and unattend.xml, to the top folder of the drive. Every PC installed from this
                 USB then gets the account &ldquo;{account.trim()}&rdquo; {password === "" ? "without a password" : "with the password you entered"}, until
@@ -490,34 +504,26 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
               {warnings.map((w) => (
                 <p key={w}>{w}</p>
               ))}
-              <div className="actions">
-                <button type="button" className="button primary" onClick={() => void write()}>
-                  Write
-                </button>
-                <button type="button" className="button" onClick={() => setConfirm(false)}>
-                  Cancel
-                </button>
-              </div>
-            </AlertDialog>
+            </Dialog>
           )}
           {actionError && (
-            <p role="alert" className="notice error">
+            <Notice tone="error" role="alert">
               {actionError}
-            </p>
+            </Notice>
           )}
           {removedFrom && (
-            <p role="status" className="notice">
+            <Notice tone="success" role="status">
               Removed {removedWhat} from {removedFrom}. The USB installs Windows the normal way again.
-            </p>
+            </Notice>
           )}
           {written && (
-            <div role="status" className="notice">
+            <Notice tone="success" role="status">
               <p>
                 Saved {written.paths.join(" and ")}. Use &ldquo;Safely remove hardware&rdquo; before you unplug the USB.
               </p>
               {written.installerPath !== null && <p className="install-wrap">The installer was copied to {written.installerPath}.</p>}
               {written.backupPaths.length > 0 && <p>The previous answer file was kept as {written.backupPaths.join(" and ")}.</p>}
-            </div>
+            </Notice>
           )}
 
           <h3>What to expect</h3>
@@ -545,8 +551,18 @@ export function InstallMedia({ tools, toolErrors, onOpenTool }: Props) {
               ))}
             </ul>
           </details>
+          {driveMenuTarget && menuDrive && (menuDrive.answerFile === "ours" || menuDrive.installer) && (
+            <ContextMenu
+              key={`${driveMenuTarget.value}:${driveMenuTarget.x}:${driveMenuTarget.y}`}
+              x={driveMenuTarget.x}
+              y={driveMenuTarget.y}
+              items={[{ kind: "action", label: removeLabel(menuDrive), disabled: busy, onSelect: () => void remove(menuDrive.id) }]}
+              onClose={closeDriveMenu}
+              label={`${menuDrive.id} actions`}
+            />
+          )}
         </>
       )}
-    </div>
+    </Card>
   );
 }

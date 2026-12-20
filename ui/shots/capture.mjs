@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
-//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm | css:<rule>)
+//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | type:<css>|<text> | wait:<ms> | emit:displayConfirm | css:<rule>)
 // ---------------------------------------------------------------------------------------------
 
 // Storage and Cleanup flows, shared by shots and audits. The scan mock reports "running" once, then "done" 500 ms later.
@@ -50,6 +50,21 @@ const TW_OPEN = `${TW_LIST};click:${twShow(12)};click:${twShow(9)};show:${twRow(
 const preset = (id) => `[data-preset="${id}"]`;
 const PRESET_CONFIRM = `nav:tweaks;click:${preset("gaming")} .button.primary;show:${preset("gaming")}`;
 const PRESET_RUN = `${PRESET_CONFIRM};click:.dialog .button.primary;show:${preset("gaming")}`;
+
+// Setup flows. Steps are cards with data-step (updates, chipset, activate, tools, tweaks, interrupts, reboot); the tool rows have data-tool.
+// The mock offers one install USB stick that already holds our answer file and installer (E:) and one with another tool's file (F:);
+// install=none lists no stick. Typing is the `type:<css>|<text>` step; the preview is debounced, hence the waits.
+const stepCard = (id) => `[data-step="${id}"]`;
+const SETUP_SCRIPT = `nav:setup;show:${stepCard("activate")}`;
+const SETUP_CONFIRM = `${SETUP_SCRIPT};click:${stepCard("activate")} .actions .button:nth-child(2);show:.dialog`;
+const IM_OPEN = "nav:setup;click:.install-media .actions .button;show:.install-media";
+const IM_ACCOUNT = `${IM_OPEN};type:#install-account|Alex;wait:600`;
+const IM_FILLED = `${IM_OPEN};type:#install-account|Alex;type:#install-computer|DESKTOP-ALEX;type:#install-password|secret;click:.install-media fieldset:nth-of-type(1) label:nth-child(4) input;click:#install-license;click:#install-optimizer;wait:600`;
+const IM_PREVIEW = `${IM_FILLED};click:.install-media details summary;show:.install-xml`;
+const IM_DRIVES = `${IM_FILLED};click:[data-drive="E:"] input;show:.install-drives`;
+const IM_CONFIRM = `${IM_FILLED};click:[data-drive="F:"] input;click:.install-media .actions .button.primary;show:.dialog`;
+const IM_WRITE_RUN = `${IM_FILLED};click:[data-drive="E:"] input;click:.install-media .actions .button.primary;click:.dialog .button.primary`;
+const IM_WRITE = `${IM_WRITE_RUN};show:.install-progress`;
 
 export const SHOTS = [
   { name: "overview", steps: "nav:dashboard;wait:3500", width: 1400, height: 900, fast: 20 },
@@ -235,7 +250,67 @@ export const SHOTS = [
   { name: "drivers", steps: "nav:drivers", width: 900, height: 560, scheme: "dark" },
   { name: "drivers-scrolled", steps: "nav:drivers;scroll:auto:600", width: 900, height: 560 },
   { name: "drivers-open", steps: "nav:drivers;click:.drv-row .row-toggle", width: 1400, height: 900 },
+  { name: "setup", steps: "nav:setup", width: 1400, height: 900 },
   { name: "setup", steps: "nav:setup", width: 900, height: 560 },
+  { name: "setup", steps: "nav:setup", width: 900, height: 560, scheme: "dark" },
+  { name: "setup-tools", steps: `nav:setup;show:${stepCard("chipset")}`, width: 1400, height: 900 },
+  { name: "setup-tools", steps: `nav:setup;show:${stepCard("chipset")}`, width: 900, height: 560 },
+  { name: "setup-script", steps: SETUP_SCRIPT, width: 1400, height: 900 },
+  { name: "setup-script", steps: SETUP_SCRIPT, width: 900, height: 560 },
+  { name: "setup-script-confirm", steps: SETUP_CONFIRM, width: 1400, height: 900 },
+  { name: "setup-script-confirm", steps: SETUP_CONFIRM, width: 900, height: 560 },
+  { name: "setup-script-confirm", steps: SETUP_CONFIRM, width: 900, height: 560, scheme: "dark" },
+  { name: "setup-script-menu", steps: `${SETUP_SCRIPT};context:${stepCard("activate")} .actions`, width: 1400, height: 900 },
+  { name: "setup-script-menu", steps: `${SETUP_SCRIPT};context:${stepCard("activate")} .actions`, width: 900, height: 560 },
+  { name: "setup-updates-menu", steps: `nav:setup;context:${stepCard("updates")} .actions`, width: 900, height: 560 },
+  { name: "setup-tool-menu", steps: `nav:setup;show:${stepCard("chipset")};context:[data-tool="chipset-amd"]`, width: 1400, height: 900 },
+  { name: "setup-tool-menu", steps: `nav:setup;show:${stepCard("chipset")};context:[data-tool="chipset-amd"]`, width: 900, height: 560 },
+  { name: "setup-tool-error", steps: `nav:setup;click:[data-tool="chipset-amd"] .button;show:${stepCard("chipset")}`, width: 1400, height: 900, fail: "open_setup_tool" },
+  { name: "setup-tool-error", steps: `nav:setup;click:[data-tool="chipset-amd"] .button;show:${stepCard("chipset")}`, width: 900, height: 560, fail: "open_setup_tool" },
+  { name: "setup-script-error", steps: `${SETUP_SCRIPT};click:${stepCard("activate")} .actions .button:nth-child(1)`, width: 900, height: 560, fail: "open_setup_tool" },
+  { name: "setup-updates-error", steps: `nav:setup;click:${stepCard("updates")} .actions .button.primary`, width: 900, height: 560, fail: "open_windows_update" },
+  { name: "setup-restart", steps: `nav:setup;show:${stepCard("reboot")}`, width: 1400, height: 900 },
+  { name: "setup-restart", steps: `nav:setup;show:${stepCard("reboot")}`, width: 900, height: 560 },
+  { name: "setup-restart-confirm", steps: `nav:setup;click:${stepCard("reboot")} .actions .button:nth-child(2);show:.dialog`, width: 900, height: 560 },
+  { name: "setup-error", steps: "nav:setup", width: 1400, height: 900, fail: "get_setup_overview" },
+  { name: "setup-error", steps: "nav:setup", width: 900, height: 560, fail: "get_setup_overview" },
+  { name: "setup-standard-user", steps: "nav:setup", width: 1400, height: 900, elevated: 0 },
+  { name: "setup-standard-user", steps: "nav:setup", width: 900, height: 560, elevated: 0 },
+  { name: "install-media", steps: "nav:setup;show:.install-media", width: 1400, height: 900 },
+  { name: "install-media", steps: "nav:setup;show:.install-media", width: 900, height: 560 },
+  { name: "install-form", steps: IM_OPEN, width: 1400, height: 900 },
+  { name: "install-form", steps: IM_OPEN, width: 900, height: 560 },
+  { name: "install-form", steps: IM_OPEN, width: 900, height: 560, scheme: "dark" },
+  { name: "install-form-account", steps: `${IM_ACCOUNT};show:#install-account`, width: 1400, height: 900 },
+  { name: "install-form-filled", steps: `${IM_FILLED};show:.install-media fieldset:nth-of-type(1)`, width: 1400, height: 900 },
+  { name: "install-form-filled", steps: `${IM_FILLED};show:.install-media fieldset:nth-of-type(1)`, width: 900, height: 560 },
+  { name: "install-form-filled-end", steps: `${IM_FILLED};show:#install-optimizer`, width: 900, height: 560 },
+  { name: "install-preview", steps: IM_PREVIEW, width: 1400, height: 900 },
+  { name: "install-preview", steps: IM_PREVIEW, width: 900, height: 560 },
+  { name: "install-preview", steps: IM_PREVIEW, width: 640, height: 720 },
+  { name: "install-drives", steps: IM_DRIVES, width: 1400, height: 900 },
+  { name: "install-drives", steps: IM_DRIVES, width: 900, height: 560 },
+  { name: "install-drives", steps: IM_DRIVES, width: 640, height: 720 },
+  { name: "install-drives", steps: IM_DRIVES, width: 900, height: 560, scheme: "dark" },
+  { name: "install-drive-menu", steps: `${IM_DRIVES};context:[data-drive="E:"]`, width: 1400, height: 900 },
+  { name: "install-drive-menu", steps: `${IM_DRIVES};context:[data-drive="E:"]`, width: 900, height: 560 },
+  { name: "install-nodrives", steps: `${IM_OPEN};show:.install-drives,.install-media .setup-tools`, width: 900, height: 560, install: "none" },
+  { name: "install-nodrives-menu", steps: `${IM_OPEN};context:.install-media [data-tool="rufus"]`, width: 900, height: 560, install: "none" },
+  { name: "install-confirm", steps: IM_CONFIRM, width: 1400, height: 900 },
+  { name: "install-confirm", steps: IM_CONFIRM, width: 900, height: 560 },
+  { name: "install-confirm", steps: IM_CONFIRM, width: 900, height: 560, scheme: "dark" },
+  // The write takes 30 s in the mock (shortened by fast=<n>, and not tracked as in flight): the progress shot is taken inside it, the result shot after a wait.
+  { name: "install-writing", steps: IM_WRITE, width: 1400, height: 900 },
+  { name: "install-writing", steps: IM_WRITE, width: 900, height: 560 },
+  { name: "install-written", steps: `${IM_WRITE_RUN};wait:2000;show:.install-media .notice.success`, width: 1400, height: 900, fast: 20 },
+  { name: "install-written", steps: `${IM_WRITE_RUN};wait:2000;show:.install-media .notice.success`, width: 900, height: 560, fast: 20 },
+  { name: "install-removed", steps: `${IM_DRIVES};click:[data-drive="E:"] .button;show:.install-media .notice.success`, width: 900, height: 560 },
+  { name: "install-error-drives", steps: IM_OPEN, width: 1400, height: 900, fail: "list_install_drives" },
+  { name: "install-error-drives", steps: IM_OPEN, width: 900, height: 560, fail: "list_install_drives" },
+  { name: "install-error-write", steps: `${IM_CONFIRM};click:.dialog .button.primary;show:.install-media .notice.error`, width: 1400, height: 900, fail: "write_answer_file" },
+  { name: "install-error-write", steps: `${IM_CONFIRM};click:.dialog .button.primary;show:.install-media .notice.error`, width: 900, height: 560, fail: "write_answer_file" },
+  { name: "install-error-preview", steps: `${IM_OPEN};type:#install-account|Alex;wait:600;show:#install-account`, width: 1400, height: 900, fail: "preview_answer_file" },
+  { name: "install-error-preview", steps: `${IM_OPEN};type:#install-account|Alex;wait:600;show:#install-account`, width: 900, height: 560, fail: "preview_answer_file" },
 ];
 
 export const AUDITS = [
@@ -264,6 +339,10 @@ export const AUDITS = [
   { name: "audit-tweaks-list", steps: TW_LIST, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-tweaks-settings", steps: TW_OPEN, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-tweaks-review", steps: TW_REVIEW, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-setup", steps: "nav:setup", widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-setup-dialog", steps: SETUP_CONFIRM, widths: [1400, 1100, 900, 640], height: 720 },
+  // Everything expanded: the form filled in, the preview open, the drive list with a stick selected.
+  { name: "audit-install-media", steps: `${IM_PREVIEW};click:[data-drive="E:"] input;wait:200`, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-cleanup", steps: "nav:cleanup", widths: [1400, 1100, 900, 640], height: 720 },
   {
     name: "audit-cleanup-analyzed",
@@ -450,7 +529,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "" }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "", install = "" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -470,7 +549,7 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors, install })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
