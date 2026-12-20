@@ -4,6 +4,10 @@ All notable changes to Optimizer are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- Tweaks: three new tweaks in the Advanced setup preset only: Disable the BitLocker service (`BDESVC`), Set the Print Spooler to manual start, and Turn off automatic setup of network devices. A fourth, Disable the location service (`lfsvc`), is in no preset. Each says what stops working, and undoing a tweak that returns a service to an automatic start also starts it again.
+
 ### Fixed
 
 - Tweaks: both setup presets now disable Windows Health and Optimized Experiences (`whesvc`), which stayed enabled before. Service tweaks now check that Windows took the change, and a service a tweak disables is stopped right away; undoing the tweak starts it again.

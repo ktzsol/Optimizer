@@ -563,6 +563,14 @@ fn disabled_service_names(tweak: &Tweak) -> impl Iterator<Item = &'static str> {
     })
 }
 
+/// Every service the tweak holds, whatever it sets.
+fn service_names(tweak: &Tweak) -> impl Iterator<Item = &'static str> {
+    tweak.ops.iter().filter_map(|op| match op {
+        Op::Service { name, .. } => Some(*name),
+        _ => None,
+    })
+}
+
 /// Runs `inner`, then stops every service the tweak sets to Disabled that is disabled now but still running.
 /// It acts on a changed run and on "Already applied." alike. A service that won't stop is a note, not a failure.
 fn stopping_disabled_services(backend: &dyn Backend, tweak: &Tweak, inner: impl FnOnce() -> RunOutcome) -> RunOutcome {
@@ -581,22 +589,22 @@ fn stopping_disabled_services(backend: &dyn Backend, tweak: &Tweak, inner: impl 
     outcome
 }
 
-/// Runs `inner`, then starts again every service this run took from Disabled back to an automatic start type
-/// (a Disabled service is stopped by apply, so undoing the tweak should bring it back). A service that wasn't
-/// Disabled before, or isn't automatic now, is left as it is.
+/// Runs `inner`, then starts again every service of the tweak whose start type this run changed to an automatic one
+/// (apply stops a service it disables, and a Manual one stops at the next restart, so undoing should bring it back).
+/// A service this run didn't change, or that isn't automatic now, is left as it is: an automatic service can be
+/// stopped on purpose.
 fn starting_enabled_services(backend: &dyn Backend, tweak: &Tweak, inner: impl FnOnce() -> RunOutcome) -> RunOutcome {
-    let was_disabled: Vec<&'static str> = disabled_service_names(tweak)
-        .filter(|name| backend.read_service(name) == Ok(ServiceCurrent::Start(StartType::Disabled)))
-        .collect();
+    let before: Vec<(&'static str, Option<ServiceCurrent>)> = service_names(tweak).map(|name| (name, backend.read_service(name).ok())).collect();
     let mut outcome = inner();
     if !outcome.ok {
         return outcome;
     }
-    for name in was_disabled {
-        if matches!(
-            backend.read_service(name),
-            Ok(ServiceCurrent::Start(StartType::Auto | StartType::AutoDelayed))
-        ) && backend.service_running(name) == Ok(false)
+    for (name, pre) in before {
+        let now = backend.read_service(name).ok();
+        if pre.is_some()
+            && pre != now
+            && matches!(now, Some(ServiceCurrent::Start(StartType::Auto | StartType::AutoDelayed)))
+            && backend.service_running(name) == Ok(false)
             && let Err(e) = backend.start_service(name)
         {
             outcome.notes.push(format!("{name} couldn't be started now; it starts at the next restart: {e}"));
@@ -1938,6 +1946,34 @@ b"]}}"#).is_err());
         fake.set_service("Svc", ServiceCurrent::Start(StartType::Auto));
         fake.set_service_running("Svc", false);
         assert!(revert(&fake, &store, &svc_tweak(), 1).ok);
+        assert!(!fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().all(|c| !c.starts_with("start_service")), "{:?}", fake.calls());
+    }
+
+    #[test]
+    fn revert_starts_a_manual_tier_service_that_went_back_to_automatic() {
+        let manual_tweak = || test_tweak("ui.t", vec![Op::Service { name: "Svc", set: StartType::Manual, default: StartType::Auto }]);
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Auto));
+        fake.set_service_running("Svc", true);
+        let out = apply(&fake, &store, &manual_tweak(), 1);
+        assert!(out.ok && out.changed, "{}", out.message);
+        // Apply leaves a Manual-tier service running; it stops at the next restart.
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Manual));
+        assert!(fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().all(|c| !c.starts_with("stop_service")), "{:?}", fake.calls());
+        fake.set_service_running("Svc", false);
+        let back = revert(&fake, &store, &manual_tweak(), 2);
+        assert!(back.ok && back.changed, "{}", back.message);
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Auto));
+        assert!(fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().any(|c| c == "start_service:Svc"));
+
+        // An automatic, stopped service that this revert didn't change stays stopped.
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Auto));
+        fake.set_service_running("Svc", false);
+        assert!(revert(&fake, &store, &manual_tweak(), 1).ok);
         assert!(!fake.service_is_running("Svc"));
         assert!(fake.calls().iter().all(|c| !c.starts_with("start_service")), "{:?}", fake.calls());
     }
