@@ -23,7 +23,6 @@ import {
   mergeActivity,
   percentOf,
   processCardStatus,
-  ramTimingsDetails,
   securityCardStatus,
   storageCardStatus,
   summarizeProcesses,
@@ -208,24 +207,6 @@ assert.equal(timingsText(dram("notElevated")), "Timings need admin");
 assert.equal(timingsText(dram("busy")), "Timings busy");
 assert.equal(timingsText(dram("unsupported")), "Timings n/a");
 assert.equal(timingsText(dram("failed")), "Timings n/a");
-
-// ramTimingsDetails
-assert.deepEqual(ramTimingsDetails(null, false), ["…"]);
-assert.deepEqual(ramTimingsDetails(null, true), []);
-assert.deepEqual(ramTimingsDetails(dram("busy"), false), []);
-assert.deepEqual(ramTimingsDetails(dram("ok"), false), []);
-assert.deepEqual(
-  ramTimingsDetails(dram("ok", { dataRateMts: 6000, timings: { ...set, rfc: 884, refi: 65535, rc: 84, faw: 32 } }), false),
-  ["tRFC 884", "tREFI 65535", "tRC 84", "tFAW 32"],
-);
-assert.deepEqual(
-  ramTimingsDetails(dram("ok", { dataRateMts: null, timings: { ...set, rfc: 884, refi: 65535, rc: null, faw: null } }), false),
-  ["tRFC 884", "tREFI 65535"],
-);
-assert.deepEqual(
-  ramTimingsDetails(dram("ok", { dataRateMts: 4800, timings: { ...set, rfc: null, refi: null, rc: null, faw: null } }), false),
-  [],
-);
 
 // historyText
 assert.equal(historyText(null), "…");

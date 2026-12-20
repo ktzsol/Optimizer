@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode
 import {
   commands,
   type CpuTopology,
+  type DiskDetail,
   type DramTimings,
   type JournalEntry,
   type SystemLoad,
@@ -11,35 +12,37 @@ import {
 import { Button, Card, Chip, Notice, PageHeader, Section } from "../components/ui";
 import { describeError } from "../lib/errors";
 import { formatStart } from "../lib/format";
+import { formatSpecsText } from "../lib/specsText";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import { usePoll } from "../lib/usePoll";
+import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { historyStatusLabel, historyKindLabel } from "../lib/tweakText";
 import { interruptKindLabel, journalTargetName } from "../lib/interruptsText";
 import { OVERVIEW_LABEL } from "../lib/pages";
+import { mergeActivity, type ActivityItem } from "../lib/dashboardModel";
 import {
-  HEATMAP_COLUMNS,
-  formatGhz,
-  formatMhz,
-  gdmCmdText,
-  heatFill,
-  heatGridColumns,
-  heatText,
-  latestThreads,
-  threadGroups,
-  heatmapHeight,
-  formatTempC,
-  formatWatts,
-  formatUsedOf,
-  mergeActivity,
-  percentOf,
-  ramTimingsDetails,
-  timingsText,
-  usageText,
-  type ActivityItem,
-} from "../lib/dashboardModel";
+  EMPTY_LOAD_SERIES,
+  connectedAdapters,
+  detailForDisk,
+  hardwareTabs,
+  pushLoadSample,
+  pushNetSamples,
+  resolveTab,
+  type LoadSeries,
+  type NetSeries,
+} from "../lib/hardwareModel";
+import HardwareTabs from "./overview/HardwareTabs";
+import CpuView from "./overview/CpuView";
+import GpuView from "./overview/GpuView";
+import MemoryView from "./overview/MemoryView";
+import DiskView from "./overview/DiskView";
+import NetView from "./overview/NetView";
+import BoardView from "./overview/BoardView";
 
 type Props = {
   active: boolean;
+  /** Whether the app runs as administrator (null until known). CPU temperature and power need it. */
+  elevated: boolean | null;
 };
 
 /** Each data source keeps its last good data while a reload runs or fails. */
@@ -75,138 +78,6 @@ function applySettled<T>(set: Dispatch<SetStateAction<Source<T>>>, r: PromiseSet
   else set((s) => ({ ...s, error: describeError(r.reason), loading: false }));
 }
 
-/** Big usage number (plus temperature when given) with labels, and one or two vertical lists of small detail lines. The first list always renders every line ("—" or "…" while missing); the optional second list may be absent or change length once data arrives. */
-function MonStat({
-  name,
-  usage,
-  temp,
-  warn,
-  details,
-  details2,
-  children,
-}: {
-  name: string;
-  usage: string;
-  temp?: string;
-  warn: boolean;
-  details: string[];
-  details2?: string[];
-  children?: ReactNode;
-}) {
-  return (
-    <div className="mon-stat" role="group" aria-label={name}>
-      <div className="mon-nums">
-        <div className="mon-num">
-          <span className={warn ? "mon-num-value warn" : "mon-num-value"}>{usage}</span>
-          <span className="mon-num-label">{name} usage</span>
-        </div>
-        {temp !== undefined && (
-          <div className="mon-num">
-            <span className="mon-num-value">{temp}</span>
-            <span className="mon-num-label">{name} temp</span>
-          </div>
-        )}
-      </div>
-      <div className="mon-details">
-        {details.map((d, i) => (
-          <span key={i} className="mon-detail">
-            {d}
-          </span>
-        ))}
-        {children}
-      </div>
-      {details2 && details2.length > 0 && (
-        <div className="mon-details">
-          {details2.map((d, i) => (
-            <span key={i} className="mon-detail">
-              {d}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Per-thread CPU use for the newest sample: one cell per logical processor (labelled with its index), grouped by CCD or P/E cores. */
-function ThreadGrid({ threads, topology }: { threads: number[] | null; topology: CpuTopology | null }) {
-  const n = threads?.length ?? (navigator.hardwareConcurrency || 0);
-  const cols = heatGridColumns(n);
-  const dense = n > 32;
-  const groups = threadGroups(topology, n);
-  return (
-    <div
-      className={dense ? "heat-groups dense" : "heat-groups"}
-      role="img"
-      aria-label={
-        threads
-          ? `CPU use per thread, ${n} threads${groups.length > 1 ? `, ${groups.map((g) => `${g.label} ${g.threads.length}`).join(", ")}` : ""}`
-          : "CPU use per thread, waiting for data"
-      }
-    >
-      {groups.map((g) => (
-        <div key={g.label || "all"} className="heat-group">
-          {g.label && <span className="heat-group-label">{g.label}</span>}
-          <div className="heat-grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-            {g.threads.map((i) =>
-              threads ? (
-                <div
-                  key={i}
-                  className="heat-cell"
-                  title={`Thread ${i}: ${Math.round(threads[i])}%`}
-                  style={{ background: heatFill(threads[i]), color: heatText(threads[i]) }}
-                >
-                  {dense ? null : i}
-                </div>
-              ) : (
-                <div key={i} className="heat-cell" title={`Thread ${i}`}>
-                  {dense ? null : i}
-                </div>
-              ),
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ThreadHistory({ history }: { history: (number | null)[][] }) {
-  const n = history.length > 0 ? history[history.length - 1].length : 0;
-  const seconds = HEATMAP_COLUMNS * 2;
-  const shown = history.length > HEATMAP_COLUMNS ? history.slice(history.length - HEATMAP_COLUMNS) : history;
-  const offset = HEATMAP_COLUMNS - shown.length;
-  return (
-    <div className="mon-heat">
-      {n > 0 && (
-        <svg
-          className="heatmap"
-          role="img"
-          aria-label={`CPU use per thread, ${n} threads, last ${seconds} seconds`}
-          viewBox={`0 0 ${HEATMAP_COLUMNS} ${n}`}
-          preserveAspectRatio="none"
-          shapeRendering="crispEdges"
-          style={{ height: `${heatmapHeight(n)}px` }}
-        >
-          {shown.map((sample, i) =>
-            sample.length !== n
-              ? null
-              : sample.map((raw, t) => {
-                  const v = raw ?? 0;
-                  return (
-                    <rect key={`${i}-${t}`} x={offset + i} y={t} width={1} height={1} fill={heatFill(v)}>
-                      {i === shown.length - 1 && <title>{`Thread ${t}: ${Math.round(v)}%`}</title>}
-                    </rect>
-                  );
-                }),
-          )}
-        </svg>
-      )}
-      <span className="mon-heat-detail">{n === 0 ? "…" : `${n} threads · last ${seconds} s`}</span>
-    </div>
-  );
-}
-
 function ErrorList({ errors }: { errors: (string | null)[] }) {
   return (
     <>
@@ -238,7 +109,7 @@ function activityText(a: ActivityItem, tweakTitle: (id: string) => string): stri
   }
 }
 
-export default function Dashboard({ active }: Props) {
+export default function Dashboard({ active, elevated }: Props) {
   const [load, setLoad] = useState<Source<SystemLoad>>(emptySource);
   const mounted = useRef(true);
   useEffect(() => {
@@ -248,9 +119,13 @@ export default function Dashboard({ active }: Props) {
     };
   }, []);
 
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+
   const [timings, setTimings] = useState<DramTimings | null>(null);
-  const [timingsFailed, setTimingsFailed] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
+  const [timingsError, setTimingsError] = useState<string | null>(null);
   const timingsAsked = useRef(false);
   // Lazy, cached, read-only: once per mount (first time the page is active) and on Refresh. Keeps the previous value while reloading.
   const loadTimings = useCallback(function run(retry: boolean) {
@@ -258,15 +133,15 @@ export default function Dashboard({ active }: Props) {
       (t) => {
         if (!mounted.current) return;
         setTimings(t);
-        setTimingsFailed(false);
+        setTimingsError(null);
         if (t.status === "busy" && retry) {
           window.setTimeout(() => {
             if (mounted.current) run(false);
           }, 1000);
         }
       },
-      () => {
-        if (mounted.current) setTimingsFailed(true);
+      (e: unknown) => {
+        if (mounted.current) setTimingsError(describeError(e));
       },
     );
   }, []);
@@ -278,11 +153,13 @@ export default function Dashboard({ active }: Props) {
 
   const [specs, reloadSpecs] = useSource<SystemSpecs>(() => commands.systemSpecs());
   const [topology, reloadTopology] = useSource<CpuTopology>(() => commands.cpuTopology());
+  const [disks, reloadDisks] = useSource<DiskDetail[]>(() => commands.diskHealth());
   const [tweaks, reloadTweaks] = useSource<TweakList>(() => commands.listTweaks());
   const [cleanups, reloadCleanups] = useSource<JournalEntry[]>(() => commands.recentCleanups());
   const [startup, reloadStartup] = useSource<JournalEntry[]>(() => commands.recentStartupChanges());
   const [tweakLog, reloadTweakLog] = useSource<JournalEntry[]>(() => commands.tweakHistory(10));
   const [interruptLog, reloadInterruptLog] = useSource<JournalEntry[]>(() => commands.interruptHistory(10));
+  const net = useNetworkStatus(active);
 
   // Specs and topology don't change while the app runs: once on mount (topology never on Refresh).
   useEffect(() => {
@@ -300,17 +177,51 @@ export default function Dashboard({ active }: Props) {
     reloadInterruptLog();
   }, [active, reloadTweaks, reloadCleanups, reloadStartup, reloadTweakLog, reloadInterruptLog]);
 
+  // The last 60 seconds of every charted value. The page stays mounted while hidden and its polls pause, so the samples are stale when it comes back: start over then.
+  const [loadSeries, setLoadSeries] = useState<LoadSeries>(EMPTY_LOAD_SERIES);
+  const [netSeries, setNetSeries] = useState<ReadonlyMap<number, NetSeries>>(() => new Map());
+  useEffect(() => {
+    if (!active) return;
+    setLoadSeries(EMPTY_LOAD_SERIES);
+    setNetSeries(new Map());
+  }, [active]);
+
   // usePoll ticks immediately whenever `enabled` turns true, so re-opening the page refreshes live data at once.
   usePoll(
     async () => {
       const [l] = await Promise.allSettled([commands.systemLoad()]);
       if (!mounted.current) return;
       applySettled(setLoad, l);
+      if (l.status === "fulfilled") setLoadSeries((prev) => pushLoadSample(prev, l.value));
     },
     { enabled: active, intervalMs: 2000, pauseWhenHidden: true, immediate: true },
   );
 
-  const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog].some((x) => x.loading);
+  const adapters = net.data?.adapters ?? [];
+  const adaptersRef = useRef(adapters);
+  adaptersRef.current = adapters;
+  // One more sample per connected adapter each time the network hook delivers new rates.
+  useEffect(() => {
+    const ids = connectedAdapters(adaptersRef.current).map((a) => a.ifIndex);
+    setNetSeries((prev) => pushNetSamples(prev, ids, net.rates));
+  }, [net.rates]);
+
+  const [selected, setSelected] = useState("cpu");
+  const tabs = hardwareTabs(specs.data, load.data, adapters, net.rates);
+  const selectedId = resolveTab(tabs, selected);
+  const selectedTab = tabs.find((t) => t.id === selectedId) ?? tabs[0];
+  const selectedIndex = tabs.indexOf(selectedTab);
+
+  // Drive health is slow: read it the first time any disk tab opens, never poll it.
+  const disksAsked = useRef(false);
+  const diskTabOpen = selectedTab.kind === "disk";
+  useEffect(() => {
+    if (!diskTabOpen || disksAsked.current) return;
+    disksAsked.current = true;
+    reloadDisks();
+  }, [diskTabOpen, reloadDisks]);
+
+  const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog, disks].some((x) => x.loading);
 
   function refresh() {
     reloadSpecs();
@@ -320,82 +231,71 @@ export default function Dashboard({ active }: Props) {
     reloadTweakLog();
     reloadInterruptLog();
     loadTimings(true);
+    if (disksAsked.current) reloadDisks();
   }
 
-  const l = load.data;
-  const memPct = l ? percentOf(l.memoryUsedBytes, l.memoryTotalBytes) : null;
+  function copy() {
+    if (specs.data === null) return;
+    setCopyError(null);
+    navigator.clipboard
+      .writeText(formatSpecsText(specs.data, timings, disks.data))
+      .then(() => {
+        setCopied(true);
+        window.clearTimeout(copyTimer.current);
+        copyTimer.current = window.setTimeout(() => setCopied(false), 2000);
+      })
+      .catch((e: unknown) => setCopyError(`Could not copy: ${describeError(e)}`));
+  }
+
   const tweakTitle = (id: string) => tweaks.data?.tweaks.find((t) => t.id === id)?.title ?? id;
 
   const cleanupRuns = (cleanups.data ?? []).filter((h) => h.kind === "cleanup.run" || h.kind === "cleanup.recycle_item");
   const logsReady = cleanups.data !== null || startup.data !== null || tweakLog.data !== null || interruptLog.data !== null;
   const activity = mergeActivity(cleanupRuns, startup.data ?? [], tweakLog.data ?? [], interruptLog.data ?? [], 5);
 
-  const s = specs.data;
-  const memSpecs = s?.memory;
-  const speed = memSpecs?.configuredSpeedMts ?? memSpecs?.ratedSpeedMts ?? null;
-
   const topologySettled = topology.data !== null || topology.error !== null;
-  const latest = l === null ? null : latestThreads(l.cpuThreadHistory);
-  const monitorBody =
-    l === null ? (
-      load.error ? null : <Loading />
-    ) : (
-      <div className="mon">
-        <div className="mon-grid">
-          <div className="mon-q mon-stat-q">
-            <MonStat
-              name="CPU"
-              usage={usageText(l.cpuPercent)}
-              temp={formatTempC(l.cpuTempC)}
-              warn={l.cpuPercent !== null && Math.round(l.cpuPercent) >= 90}
-              details={[formatGhz(l.cpuMhz), `Power ${formatWatts(l.cpuPowerW)}`, latest ? `${latest.length} threads` : "…"]}
-            >
-              <div className="mon-extra">
-                <Button size="small" aria-expanded={showHistory} aria-controls="mon-history" onClick={() => setShowHistory((v) => !v)}>
-                  {showHistory ? "Hide last 60 s" : "Show last 60 s"}
-                </Button>
-              </div>
-            </MonStat>
-          </div>
-          <div className="mon-q mon-cpu-cells">
-            <ThreadGrid threads={topologySettled ? latest : null} topology={topology.data ?? null} />
-          </div>
-          {l.gpuSupported && (
-            <div className="mon-q mon-stat-q mon-row2">
-              <MonStat
-                name="GPU"
-                usage={usageText(l.gpuPercent)}
-                temp={formatTempC(l.gpuTempC)}
-                warn={l.gpuPercent !== null && Math.round(l.gpuPercent) >= 90}
-                details={[
-                  formatGhz(l.gpuMhz),
-                  `VRAM ${formatUsedOf(l.gpuVramUsedBytes, l.gpuVramTotalBytes)}`,
-                  `VRAM clock ${formatMhz(l.gpuMemMhz)}`,
-                  `Power ${formatWatts(l.gpuPowerW)}`,
-                ]}
-              />
-            </div>
-          )}
-          <div className="mon-q mon-stat-q mon-row2">
-            <MonStat
-              name="RAM"
-              usage={usageText(memPct)}
-              warn={memPct !== null && Math.round(memPct) >= 90}
-              details={[
-                formatUsedOf(l.memoryUsedBytes, l.memoryTotalBytes),
-                speed ? `${speed} MT/s` : "—",
-                timings === null && timingsFailed ? "Timings n/a" : timingsText(timings),
-                gdmCmdText(timings, timingsFailed),
-              ]}
-              details2={ramTimingsDetails(timings, timingsFailed)}
-            />
-          </div>
-        </div>
-        <div id="mon-history" className="mon-history" hidden={!showHistory}>
-          {showHistory && <ThreadHistory history={l.cpuThreadHistory} />}
-        </div>
-      </div>
-    );
+
+  let detail: ReactNode = null;
+  switch (selectedTab.kind) {
+    case "cpu":
+      detail = <CpuView specs={specs.data} load={load.data} topology={topology.data} topologySettled={topologySettled} series={loadSeries} elevated={elevated} />;
+      break;
+    case "gpu":
+      detail = <GpuView specs={specs.data} load={load.data} series={loadSeries} />;
+      break;
+    case "memory":
+      detail = (
+        <MemoryView
+          specs={specs.data}
+          load={load.data}
+          series={loadSeries}
+          timings={timings}
+          timingsError={timingsError}
+          onRetryTimings={() => loadTimings(true)}
+        />
+      );
+      break;
+    case "disk": {
+      const list = specs.data?.disks ?? [];
+      detail = (
+        <DiskView
+          disk={list[selectedTab.index] ?? null}
+          detail={detailForDisk(disks.data, list, selectedTab.index)}
+          healthLoaded={disks.data !== null}
+          healthError={disks.error}
+        />
+      );
+      break;
+    }
+    case "net": {
+      const a = adapters.find((x) => `net:${x.ifIndex}` === selectedTab.id);
+      detail = a ? <NetView adapter={a} rates={net.rates.get(a.ifIndex)} series={netSeries.get(a.ifIndex)} /> : null;
+      break;
+    }
+    case "board":
+      detail = <BoardView specs={specs.data} />;
+      break;
+  }
 
   return (
     <section className="page overview">
@@ -410,13 +310,29 @@ export default function Dashboard({ active }: Props) {
         Your PC at a glance.
       </PageHeader>
 
-      <div className="overview-grid">
-        <Card className="overview-monitor" title="Monitor" headingLevel={2}>
-          <p className="muted card-desc">Live CPU, GPU and memory use.</p>
-          <ErrorList errors={[load.error, specs.error]} />
-          {monitorBody}
-        </Card>
-      </div>
+      <Card
+        className="hw-card"
+        title="Hardware"
+        headingLevel={2}
+        action={
+          <Button size="small" disabled={specs.data === null} onClick={copy}>
+            {copied ? "Copied" : "Copy as text"}
+          </Button>
+        }
+      >
+        <ErrorList errors={[load.error, specs.error, net.error, copyError]} />
+        <HardwareTabs tabs={tabs} selected={selectedId} onSelect={setSelected} />
+        <div role="tabpanel" className="hw-detail" aria-labelledby={`hw-tab-${selectedIndex}`}>
+          {detail}
+        </div>
+        {specs.data !== null && specs.data.warnings.length > 0 && (
+          <ul className="muted-inline hw-warnings">
+            {specs.data.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Section title="Recent changes">
         <ErrorList errors={[tweaks.error, cleanups.error, startup.error, tweakLog.error, interruptLog.error]} />

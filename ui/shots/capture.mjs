@@ -18,15 +18,35 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
-// What to capture. Plain data: add pages or shots by adding lines.
+// What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
 //   steps: see mock.ts (nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
 // ---------------------------------------------------------------------------------------------
 
 export const SHOTS = [
-  { name: "overview", steps: "nav:dashboard;wait:2600", width: 1400, height: 900 },
-  { name: "overview", steps: "nav:dashboard;wait:2600", width: 900, height: 560 },
-  { name: "overview", steps: "nav:dashboard;wait:2600", width: 1400, height: 900, scheme: "dark" },
-  { name: "overview-errors", steps: "nav:dashboard;wait:2600", width: 900, height: 560, fail: "system_specs,list_tweaks,recent_cleanups,recent_startup_changes" },
+  { name: "overview", steps: "nav:dashboard;wait:3500", width: 1400, height: 900, fast: 20 },
+  { name: "overview", steps: "nav:dashboard;wait:3500", width: 900, height: 560, fast: 20 },
+  { name: "overview", steps: "nav:dashboard;wait:3500", width: 900, height: 560, scheme: "dark", fast: 20 },
+  { name: "overview-cpu-scrolled", steps: "nav:dashboard;wait:3500;scroll:auto:600", width: 900, height: 560, fast: 20 },
+  { name: "overview-cpu-scrolled", steps: "nav:dashboard;wait:3500;scroll:auto:600", width: 900, height: 560, scheme: "dark", fast: 20 },
+  { name: "overview-cpu-scrolled-standard-user", steps: "nav:dashboard;wait:3500;scroll:auto:600", width: 900, height: 560, elevated: 0, fast: 20 },
+  { name: "overview-gpu", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-gpu", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-gpu-none", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];show:.hw-wide', width: 900, height: 560, fast: 20, gpu: "none" },
+  { name: "overview-memory", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-memory", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-net", steps: 'nav:dashboard;wait:3500;click:[data-hw="net:7"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-net", steps: 'nav:dashboard;wait:3500;click:[data-hw="net:7"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-memory-modules", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:.hw-table-wrap', width: 640, height: 720, fast: 20 },
+  { name: "overview-memory-modules", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:.hw-table-wrap', width: 1100, height: 720, fast: 20 },
+  { name: "overview-disk-nohealth", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:2"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk-failed", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 900, height: 560, fast: 20, fail: "disk_health" },
+  { name: "overview-board", steps: 'nav:dashboard;wait:3500;click:[data-hw="board"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-board", steps: 'nav:dashboard;wait:3500;click:[data-hw="board"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-standard-user", steps: "nav:dashboard;wait:3500", width: 900, height: 560, elevated: 0, fast: 20 },
+  { name: "overview-memory-standard-user", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 900, height: 560, elevated: 0, fast: 20 },
+  { name: "overview-errors", steps: "nav:dashboard;wait:2600", width: 900, height: 560, fail: "system_specs,list_tweaks,recent_cleanups,recent_startup_changes,network_status" },
   { name: "storage", steps: "nav:storage", width: 900, height: 560 },
   { name: "storage-drive-menu", steps: "nav:storage;context:[data-drive-menu]", width: 1400, height: 900 },
   { name: "services", steps: "nav:services", width: 1400, height: 900 },
@@ -78,7 +98,14 @@ export const SHOTS = [
 ];
 
 export const AUDITS = [
-  { page: "dashboard", widths: [1400, 1100, 900, 640], height: 720 },
+  ...["cpu", "gpu", "memory", "disk:0", "net:12", "board"].map((tab) => ({
+    page: "dashboard",
+    name: `audit-overview-${tab.split(":")[0]}`,
+    steps: `nav:dashboard;wait:1500;click:[data-hw="${tab}"]`,
+    fast: 20,
+    widths: [1400, 1100, 900, 640],
+    height: 720,
+  })),
   { page: "processes", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "services", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "startup", widths: [1400, 1100, 900, 640], height: 720 },
@@ -263,7 +290,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "" }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -283,7 +310,7 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
@@ -318,8 +345,8 @@ function entries() {
   }
   for (const a of AUDITS) {
     for (const width of a.widths) {
-      const name = `audit-${a.page}`;
-      list.push({ label: `${name} ${width}x${a.height}`, name, job: { steps: `nav:${a.page}`, width, height: a.height }, png: false });
+      const name = a.name ?? `audit-${a.page}`;
+      list.push({ label: `${name} ${width}x${a.height}`, name, job: { steps: a.steps ?? `nav:${a.page}`, width, height: a.height, fast: a.fast ?? 1 }, png: false });
     }
   }
   return only ? list.filter((e) => e.label.includes(only)) : list;

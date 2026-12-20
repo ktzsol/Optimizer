@@ -137,7 +137,7 @@ function App() {
           {/* Stays mounted so its data survives switching pages; polling runs only while it is the active page. */}
           {visited.has("dashboard") && (
             <div hidden={page !== "dashboard"}>
-              <Dashboard active={page === "dashboard"} />
+              <Dashboard active={page === "dashboard"} elevated={elevated} />
             </div>
           )}
           {page === "system" && sub === "processes" && <Processes elevated={elevated} />}

@@ -811,6 +811,78 @@ tr.detail td {
   background: color-mix(in srgb, var(--muted) 15%, var(--surface));
 }
 
+/* ---- Line chart ------------------------------------------------------------------------------------------------- */
+
+.chart {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  min-width: 0;
+  font-size: var(--fs-s);
+}
+
+.chart-label {
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.chart-value {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-plot {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 72px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+}
+
+.chart-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--fs-s);
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- Progress ---------------------------------------------------------------------------------------------------- */
 
 .progress {

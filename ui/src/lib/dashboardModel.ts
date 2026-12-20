@@ -223,19 +223,6 @@ export function timingsText(t: DramTimings | null): string {
   }
 }
 
-/** Second RAM detail column for Overview: refresh and secondary timings, in clocks (full ns values are on the Specs page). "…" while loading; empty when the load failed or no timings were read (the column is then not rendered). Null values are skipped. */
-export function ramTimingsDetails(t: DramTimings | null, failed: boolean): string[] {
-  if (t === null) return failed ? [] : ["…"];
-  if (t.status !== "ok" || t.timings === null) return [];
-  const { rfc, refi, rc, faw } = t.timings;
-  const lines: string[] = [];
-  if (rfc !== null) lines.push(`tRFC ${rfc}`);
-  if (refi !== null) lines.push(`tREFI ${refi}`);
-  if (rc !== null) lines.push(`tRC ${rc}`);
-  if (faw !== null) lines.push(`tFAW ${faw}`);
-  return lines;
-}
-
 /** Columns (samples) in the per-thread CPU heatmap; mirrors CPU_THREAD_HISTORY in sysinfo-proc monitor.rs (2 s samples → 60 s). */
 export const HEATMAP_COLUMNS = 30;
 

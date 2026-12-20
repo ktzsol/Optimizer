@@ -8,3 +8,5 @@ export { PageHeader, Section, Card, Group, GroupRow, KeyValue, Toolbar, TableScr
 export { SortHeader } from "./SortHeader";
 export { Notice, Dialog, Pill, Badge, Chip, ProgressBar } from "./Feedback";
 export { useContextMenu } from "./useContextMenu";
+export { LineChart } from "./LineChart";
+export type { LineChartProps } from "./LineChart";

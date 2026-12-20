@@ -5,6 +5,9 @@
 // URL contract (see capture.mjs for the runner):
 //   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1  &mcp=on|off (default on: MCP server running)
 //   &fail=<command>,<command>...  those commands reject with "Simulated failure"
+//   &gpu=none  no GPU reading at all (every live GPU value is null, gpuSupported false)
+//   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
+//              the harness's own waits stay real time
 // Steps: nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
 // and, on a failed step, data-shots-error.
@@ -16,6 +19,7 @@ import type {
   CpuTopology,
   DefragStatus,
   DeviceDriver,
+  DiskDetail,
   DramTimings,
   DriveInfo,
   HardwareInventory,
@@ -54,6 +58,17 @@ const SCHEME = params.get("scheme") === "dark" ? "dark" : "light";
 const ELEVATED = params.get("elevated") !== "0";
 const MCP = params.get("mcp") !== "off";
 const FAIL = new Set((params.get("fail") ?? "").split(",").map((c) => c.trim()).filter(Boolean));
+const NO_GPU = params.get("gpu") === "none";
+const FAST = Math.max(1, Number(params.get("fast")) || 1);
+
+// Timer acceleration lives here only: the real timers are kept for the harness's own waits, the app gets faster long timers.
+const realSetTimeout = window.setTimeout.bind(window);
+const realSetInterval = window.setInterval.bind(window);
+if (FAST > 1) {
+  const scale = (ms: number | undefined) => (typeof ms === "number" && ms >= 1000 ? ms / FAST : ms);
+  window.setTimeout = ((handler: TimerHandler, ms?: number, ...rest: unknown[]) => realSetTimeout(handler, scale(ms), ...rest)) as typeof window.setTimeout;
+  window.setInterval = ((handler: TimerHandler, ms?: number, ...rest: unknown[]) => realSetInterval(handler, scale(ms), ...rest)) as typeof window.setInterval;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Deterministic data helpers
@@ -81,30 +96,33 @@ const BASE_TIME = 1773484200;
 
 const THREADS = 16;
 
-function buildLoad(): SystemLoad {
-  const r = rng(11);
-  const history: number[][] = [];
+/** One reading of the live load; every value is a smooth function of the call counter (no randomness), so shots are repeatable. */
+function buildLoad(n: number): SystemLoad {
+  const wave = (period: number, phase = 0) => Math.sin(n / period + phase);
+  const round1 = (v: number) => Math.round(v * 10) / 10;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   const base = Array.from({ length: THREADS }, (_, i) => (i < 4 ? 55 : i < 8 ? 30 : 8 + (i % 5) * 4));
-  for (let s = 0; s < 30; s++) {
-    history.push(base.map((b) => Math.round(Math.min(100, Math.max(0, b + (r() - 0.5) * 40)) * 10) / 10));
+  const history: number[][] = [];
+  for (let step = Math.max(0, n - 29); step <= n; step++) {
+    history.push(base.map((b, t) => round1(clamp(b + 28 * Math.sin(step / 3 + t * 0.9) + 8 * Math.sin(step / 1.7 + t), 0, 100))));
   }
   return {
-    cpuPercent: 31.4,
-    memoryUsedBytes: Math.round(18.6 * GB),
+    cpuPercent: round1(clamp(38 + 30 * wave(4) + 8 * wave(1.3), 2, 99)),
+    memoryUsedBytes: Math.round((18.6 + 1.8 * wave(9)) * GB),
     memoryTotalBytes: 32 * GB,
-    uptimeSecs: 3 * 86400 + 7 * 3600 + 22 * 60,
-    gpuPercent: 42,
-    gpuSupported: true,
-    cpuMhz: 4650,
-    cpuTempC: 61,
-    gpuMhz: 2310,
-    gpuTempC: 54,
-    gpuVramUsedBytes: Math.round(6.2 * GB),
-    gpuVramTotalBytes: 16 * GB,
+    uptimeSecs: 3 * 86400 + 7 * 3600 + 22 * 60 + n * 2,
+    gpuPercent: NO_GPU ? null : round1(clamp(46 + 38 * wave(5, 1) + 5 * wave(1.1), 1, 99)),
+    gpuSupported: !NO_GPU,
+    cpuMhz: Math.round(4300 + 350 * wave(4)),
+    cpuTempC: ELEVATED ? round1(clamp(60 + 12 * wave(4, 0.5), 30, 95)) : null,
+    gpuMhz: NO_GPU ? null : Math.round(2200 + 250 * wave(5, 1)),
+    gpuTempC: NO_GPU ? null : round1(clamp(55 + 9 * wave(6, 2), 30, 90)),
+    gpuVramUsedBytes: NO_GPU ? null : Math.round((6.2 + 2.4 * wave(7)) * GB),
+    gpuVramTotalBytes: NO_GPU ? null : 16 * GB,
     cpuThreadHistory: history,
-    gpuMemMhz: 1750,
-    cpuPowerW: 88,
-    gpuPowerW: 142,
+    gpuMemMhz: NO_GPU ? null : 1750,
+    cpuPowerW: ELEVATED ? Math.round(clamp(90 + 55 * wave(4, 0.3), 20, 160)) : null,
+    gpuPowerW: NO_GPU ? null : Math.round(clamp(150 + 90 * wave(5, 1.2), 30, 320)),
   };
 }
 
@@ -204,18 +222,18 @@ const SPECS: SystemSpecs = {
     ratedSpeedMts: 6000,
     configuredSpeedMts: 6000,
     slotsTotal: 4,
-    slotsUsed: 2,
-    modules: [0, 1].map((i) => ({
-      locator: `DIMM ${i === 0 ? "A2" : "B2"}`,
+    slotsUsed: 4,
+    modules: [0, 1, 2, 3].map((i) => ({
+      locator: `DIMM ${["A1", "A2", "B1", "B2"][i]}`,
       bankLocator: `BANK ${i}`,
-      manufacturer: "G.Skill",
-      partNumber: "F5-6000J3038F16GX2-TZ5RK",
-      sizeBytes: 16 * GB,
+      manufacturer: i === 3 ? null : "G.Skill",
+      partNumber: i === 3 ? null : "F5-6000J3038F16GX2-TZ5RK",
+      sizeBytes: 8 * GB,
       memoryType: "DDR5",
       formFactor: "DIMM",
       speedMts: 6000,
       configuredSpeedMts: 6000,
-      rank: 2,
+      rank: 1,
       dataWidth: 64,
       minVoltageMv: 1100,
       maxVoltageMv: 1400,
@@ -223,6 +241,20 @@ const SPECS: SystemSpecs = {
     })),
   },
   gpus: [
+    {
+      name: "AMD Radeon(TM) Graphics",
+      vendor: "AMD",
+      vendorId: 0x1002,
+      deviceId: 0x164e,
+      subsysId: 0x7e241462,
+      revision: 193,
+      dedicatedVramBytes: 512 * 1024 ** 2,
+      sharedMemoryBytes: 16 * GB,
+      driverVersion: "32.0.13031.3015",
+      driverDate: "2025-04-20",
+      resolution: null,
+      refreshHz: null,
+    },
     {
       name: "NVIDIA GeForce RTX 4080 SUPER",
       vendor: "NVIDIA",
@@ -240,7 +272,7 @@ const SPECS: SystemSpecs = {
   ],
   disks: [
     { model: "Samsung SSD 990 PRO 1TB", sizeBytes: 1000 * 1000 ** 3, mediaType: "SSD", busType: "NVMe", firmware: "4B2QJXD7" },
-    { model: "WD_BLACK SN850X 2000GB", sizeBytes: 2000 * 1000 ** 3, mediaType: "SSD", busType: "NVMe", firmware: "620331WD" },
+    { model: "WD_BLACK SN850X HS 2000GB Heatsink Edition NVMe PCIe Gen4 SSD", sizeBytes: 2000 * 1000 ** 3, mediaType: "SSD", busType: "NVMe", firmware: "620331WD" },
     { model: "WDC WD40EZAX-00C8UB0", sizeBytes: 4000 * 1000 ** 3, mediaType: "HDD", busType: "SATA", firmware: "01.01A01" },
   ],
   os: { name: "Microsoft Windows 11 Pro", version: "10.0.26300", build: "26300", architecture: "64-bit" },
@@ -274,6 +306,52 @@ const DRAMTIMINGS: DramTimings = {
   verified: true,
   rawRegisters: [],
 };
+
+/** Without administrator rights the driver refuses: no timings. */
+const DRAMTIMINGS_NOT_ELEVATED: DramTimings = {
+  ...DRAMTIMINGS,
+  status: "notElevated",
+  detail: null,
+  ddr: null,
+  dataRateMts: null,
+  mclkMhz: null,
+  channelsEnabled: 0,
+  timings: null,
+  controller: null,
+  verified: false,
+};
+
+/** Drive health: two NVMe drives (the second one without the administrator-only DRAM verdict) and an HDD that reports nothing. */
+function buildDiskDetails(): DiskDetail[] {
+  const nvme = (i: number, usedPct: number, hours: number): DiskDetail => ({
+    disk: SPECS.disks[i],
+    dram: i === 0 ? { usesHmb: false, hmbPreferredKib: 0, hmbMinKib: 0 } : null,
+    dramNeedsAdmin: i !== 0 && !ELEVATED,
+    health: ELEVATED || i === 0
+      ? {
+          source: "nvme",
+          temperatureC: 38 + i * 6,
+          percentageUsed: usedPct,
+          availableSparePct: 100,
+          availableSpareThresholdPct: 10,
+          powerOnHours: hours,
+          dataReadBytes: 41 * 1024 * GB,
+          dataWrittenBytes: 29 * 1024 * GB,
+          mediaErrors: 0,
+          unsafeShutdowns: 14,
+          criticalWarning: 0,
+          readErrors: null,
+          writeErrors: null,
+        }
+      : null,
+    healthStatus: ELEVATED || i === 0 ? "ok" : "needsAdmin",
+  });
+  return [
+    nvme(0, 4, 5230),
+    nvme(1, 11, 1844),
+    { disk: SPECS.disks[2], dram: null, dramNeedsAdmin: false, health: null, healthStatus: "notReported" },
+  ];
+}
 
 const DRIVES: DriveInfo[] = [
   {
@@ -418,14 +496,77 @@ function adapter(partial: Partial<NetAdapter> & { ifIndex: number; name: string 
   };
 }
 
-const NETWORK: NetworkStatus = {
-  adapters: [adapter({ ifIndex: 12, name: "Ethernet" })],
-  primaryIfIndex: 12,
-  connectivity: "internetAccess",
-  metered: false,
-  uplinkIfIndex: 12,
-  vpn: null,
-};
+/** Counter growth per `network_status` call: a base plus a slow wave, summed in closed form so the counters only ever grow. */
+function counter(base: number, perCall: number, amp: number, period: number, n: number): number {
+  return Math.round(base + perCall * n + amp * period * (1 - Math.cos(n / period)));
+}
+
+/** One Ethernet and one Wi-Fi adapter that are connected, one that is not. The counters grow with every call. */
+function buildNetwork(n: number): NetworkStatus {
+  return {
+    adapters: [
+      adapter({
+        ifIndex: 12,
+        name: "Ethernet",
+        bytesReceived: counter(48_000_000_000, 700_000, 500_000, 5, n),
+        bytesSent: counter(6_000_000_000, 90_000, 60_000, 7, n),
+      }),
+      adapter({
+        ifIndex: 7,
+        name: "Wi-Fi",
+        description: "Intel(R) Wi-Fi 6E AX211 160MHz",
+        kind: "wifi",
+        receiveBps: 866_700_000,
+        transmitBps: 866_700_000,
+        mac: "AA-BB-CC-DD-EE-02",
+        ipv4: ["192.168.2.31/24"],
+        ipv6: [],
+        gateways: ["192.168.2.1"],
+        metric: 35,
+        bytesReceived: counter(9_000_000_000, 180_000, 120_000, 6, n),
+        bytesSent: counter(1_200_000_000, 25_000, 15_000, 4, n),
+        wifi: {
+          ssid: "Home-5G",
+          bssid: "aa:bb:cc:dd:ee:ff",
+          signalPercent: 82,
+          rssiDbm: -54,
+          generation: "Wi-Fi 6E",
+          standard: "802.11ax",
+          channel: 36,
+          band: "5 GHz",
+          rxMbps: 866,
+          txMbps: 866,
+          security: "WPA3-Personal",
+        },
+      }),
+      adapter({
+        ifIndex: 3,
+        name: "Bluetooth Network Connection",
+        description: "Bluetooth Device (Personal Area Network)",
+        hardware: true,
+        connected: false,
+        receiveBps: null,
+        transmitBps: null,
+        mac: "AA-BB-CC-DD-EE-03",
+        mtu: null,
+        ipv4: [],
+        ipv6: [],
+        gateways: [],
+        dnsServers: [],
+        dnsDoh: [],
+        dhcpServer: null,
+        metric: null,
+        bytesReceived: 0,
+        bytesSent: 0,
+      }),
+    ],
+    primaryIfIndex: 12,
+    connectivity: "internetAccess",
+    metered: false,
+    uplinkIfIndex: 12,
+    vpn: null,
+  };
+}
 
 const CLEANUP_CATEGORIES: CleanupCategoryInfo[] = [
   ["temp", "Temporary files", "Files apps left in the temp folders.", false],
@@ -1048,14 +1189,15 @@ const USB_TOPOLOGY: UsbTopology = {
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 
 const LEGAL_TEXT = buildLegalText();
-const LOAD = buildLoad();
+let loadCalls = 0;
+let networkCalls = 0;
 const PROCESSES = buildProcesses();
 
 const HANDLERS: Record<string, Handler> = {
   ping: () => PING,
   store_health: () => STORE_HEALTH,
   get_settings: () => SETTINGS,
-  system_load: () => LOAD,
+  system_load: () => buildLoad(loadCalls++),
   list_processes: () => PROCESSES,
   system_specs: () => SPECS,
   cpu_topology: () => TOPOLOGY,
@@ -1067,9 +1209,10 @@ const HANDLERS: Record<string, Handler> = {
   recent_startup_changes: () => STARTUP_CHANGES,
   tweak_history: () => TWEAK_HISTORY,
   interrupt_history: () => INTERRUPT_HISTORY,
-  dram_timings: () => DRAMTIMINGS,
+  dram_timings: () => (ELEVATED ? DRAMTIMINGS : DRAMTIMINGS_NOT_ELEVATED),
+  disk_health: () => buildDiskDetails(),
   defrag_status: () => DEFRAG_IDLE,
-  network_status: () => NETWORK,
+  network_status: () => buildNetwork(networkCalls++),
   list_cleanup_categories: () => CLEANUP_CATEGORIES,
   cleanup_status: () => CLEANUP_IDLE,
   hardware_inventory: () => INVENTORY,
@@ -1109,12 +1252,18 @@ const callbacks = new Map<number, (data: unknown) => void>();
 let inflight = 0;
 let lastActivity = performance.now();
 
+/** Under fast=<n> the live polls fire every ~100 ms and would keep the page from ever looking settled: they are not tracked. */
+const UNTRACKED = FAST > 1 ? new Set(["system_load", "network_status"]) : new Set<string>();
+
 function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
   const handler = HANDLERS[cmd];
-  inflight++;
-  lastActivity = performance.now();
+  const tracked = !UNTRACKED.has(cmd);
+  if (tracked) {
+    inflight++;
+    lastActivity = performance.now();
+  }
   return new Promise((resolve, reject) => {
-    window.setTimeout(() => {
+    realSetTimeout(() => {
       try {
         if (FAIL.has(cmd)) {
           reject("Simulated failure");
@@ -1127,8 +1276,10 @@ function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknow
       } catch (e) {
         reject(e);
       } finally {
-        inflight--;
-        lastActivity = performance.now();
+        if (tracked) {
+          inflight--;
+          lastActivity = performance.now();
+        }
       }
     }, cmd.length % 21); // 0-20 ms, deterministic per command
   });
@@ -1158,7 +1309,7 @@ w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 // Step driver and audit
 // ---------------------------------------------------------------------------------------------
 
-const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => realSetTimeout(r, ms));
 const frame = () => new Promise<void>((r) => window.requestAnimationFrame(() => r()));
 
 /** Settled = no mocked call in flight for 150 ms (gives up after 5 s so a busy poll can't hang the run). */

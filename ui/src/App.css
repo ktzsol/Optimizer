@@ -899,31 +899,7 @@ td .button.small + .button.small,
   }
 }
 
-/* System specs */
-.spec-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.spec-tab {
-  padding: 6px 12px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-
-.spec-tab.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-  font-weight: 600;
-}
-
+/* Label/value grids and cards (the Network page uses these) */
 .spec-grid {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
@@ -959,11 +935,6 @@ td .button.small + .button.small,
 
 .spec-card .spec-grid {
   margin: 0;
-}
-
-.spec-warnings {
-  margin-top: 16px;
-  font-size: 12px;
 }
 
 .legal-text {
@@ -1719,31 +1690,6 @@ td .button.small + .button.small,
 
 /* ---- Overview ---------------------------------------------------------------------------------------------------- */
 
-.overview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: var(--sp-6);
-  min-width: 0;
-  margin-bottom: var(--sp-8);
-}
-
-.overview-monitor {
-  grid-column: 1 / -1;
-}
-
-/* Card content: description, errors and body stack with an even gap. */
-.overview-grid .card-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-4);
-  align-content: start;
-}
-
-.overview-grid .card-body > * {
-  min-width: 0;
-  margin: 0;
-}
-
 .overview-recent {
   margin: 0;
   padding: 0;
@@ -1768,95 +1714,224 @@ td .button.small + .button.small,
   overflow-wrap: anywhere;
 }
 
-/* Monitor card */
-.mon {
+/* Hardware card: tab strip, then the selected component's cards. */
+.hw-card {
+  margin-bottom: var(--sp-8);
+}
+
+.hw-card > .card-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-content: start;
+}
+
+.hw-card > .card-body > * {
+  min-width: 0;
+  margin: 0;
+}
+
+/* Tabs wrap onto more rows; label and summary truncate, so no name can widen a tab. */
+.hw-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: var(--sp-3);
+}
+
+.hw-tab {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hw-tab:hover {
+  background: var(--hover);
+}
+
+.hw-tab:active {
+  background: var(--pressed);
+}
+
+.hw-tab[aria-selected="true"] {
+  background: var(--selected);
+}
+
+.hw-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.hw-tab-label,
+.hw-tab-summary {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hw-tab-label {
+  font-size: var(--fs-m);
+}
+
+.hw-tab[aria-selected="true"] .hw-tab-label {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hw-tab-summary {
+  font-size: var(--fs-s);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* New cards are added as further children: the row wraps them. A .hw-wide card takes a whole row. */
+.hw-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+/* Cards fill the row they land in (a lone card is as wide as the card around it); cards of one row share a height. */
+.hw-detail > .card {
+  flex: 1 1 260px;
+  min-width: 0;
+  background: var(--surface-2);
+  padding: var(--sp-5);
+}
+
+.hw-detail > .hw-wide {
+  flex-basis: 100%;
+}
+
+.hw-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-content: start;
+}
+
+.hw-stack > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.hw-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--sp-5);
+  align-items: start;
+}
+
+.hw-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: var(--sp-5);
 }
 
-.mon-grid {
+.hw-blocks {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: var(--sp-8);
-  row-gap: var(--sp-6);
-  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: var(--sp-6);
+  align-items: start;
 }
 
-.mon-q {
+/* Label/value blocks whose labels are long: two columns only when each gets room. */
+.hw-blocks-roomy {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
+
+.hw-thread-table {
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.hw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.hw-chips .chip {
+  margin-left: 0;
+}
+
+.hw-warn {
+  color: var(--high);
+}
+
+.hw-warnings {
+  margin: 0;
+  padding-left: var(--sp-8);
+  font-size: var(--fs-s);
+}
+
+/* The module table has up to ten columns: below 760 px of card width every module becomes its own label/value block. */
+.hw-table-wrap {
+  position: relative;
+  container-type: inline-size;
   min-width: 0;
+}
+
+.hw-table {
+  font-size: var(--fs-s);
+}
+
+/* Break only when a word does not fit: "anywhere" would let the table squeeze a short value such as "Single" into two lines. */
+.hw-table td {
+  overflow-wrap: break-word;
+}
+
+@container (max-width: 760px) {
+  .hw-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .hw-table,
+  .hw-table tbody,
+  .hw-table tr {
+    display: block;
+  }
+
+  .hw-table tr {
+    padding: var(--sp-3) 0;
+    border-bottom: 1px solid var(--separator);
+  }
+
+  .hw-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .hw-table td {
+    display: grid;
+    grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+    gap: var(--sp-4);
+    padding: var(--sp-1) var(--sp-4);
+    border-bottom: 0;
+  }
+
+  .hw-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+  }
 }
 
 .mon-cpu-cells {
   container-type: inline-size;
-  align-self: start;
-}
-
-.mon-stat-q {
-  display: grid;
-  align-items: center;
   min-width: 0;
-}
-
-.mon-row2 {
-  padding-top: var(--sp-5);
-  border-top: 1px solid var(--separator);
-}
-
-.mon-stat {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-4) var(--sp-6);
-  min-width: 0;
-}
-
-.mon-nums {
-  display: flex;
-  gap: var(--sp-6);
-}
-
-.mon-num {
-  display: grid;
-  gap: var(--sp-1);
-  min-width: 4.2em;
-}
-
-.mon-num-value {
-  font-size: var(--fs-title);
-  font-weight: 600;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.mon-num-value.warn {
-  color: var(--high);
-}
-
-.mon-num-label {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.mon-details {
-  display: grid;
-  justify-items: start;
-  gap: var(--sp-1);
-  min-width: 0;
-  font-size: var(--fs-m);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.mon-detail {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.mon-details .mon-extra {
-  margin-top: var(--sp-3);
-  color: var(--text);
 }
 
 .heat-groups {
@@ -1909,10 +1984,6 @@ td .button.small + .button.small,
   .heat-cell {
     font-size: 0;
   }
-}
-
-.mon-history {
-  min-width: 0;
 }
 
 .heatmap {
