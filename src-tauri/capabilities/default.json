@@ -38,6 +38,8 @@
     "allow-disk-health",
     "allow-disk-info",
     "allow-cpu-topology",
+    "allow-cpu-details",
+    "allow-memory-details",
     "allow-usb-topology",
     "allow-network-status",
     "allow-ethernet-settings",

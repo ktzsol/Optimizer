@@ -8,7 +8,7 @@ use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
     ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
-    DiskDetail, DiskInfo, DramTimings, LegalDoc, McpActivityEntry, McpStatus, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
+    CpuDetails, DiskDetail, DiskInfo, DramTimings, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
 };
 use interrupts::{InterruptsContext, InterruptsService};
 use startup::StartupService;
@@ -363,6 +363,24 @@ pub async fn disk_health() -> Result<Vec<DiskDetail>, AppError> {
 #[specta::specta]
 pub async fn disk_info() -> Result<Vec<DiskInfo>, AppError> {
     blocking(updates::specs::disk_info).await?.map_err(AppError::Internal)
+}
+
+/// Per-core temperature, power, voltage and clocks, AMD SMU limits and rails, per-CCD temperatures, Intel power
+/// limits and the microcode revision for the CPU detail view. Unelevated fields are always filled; the PawnIO ones
+/// need an elevated process (`sensorStatus`). Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn cpu_details(monitor: State<'_, Arc<ProcessMonitor>>) -> Result<CpuDetails, AppError> {
+    // The newest per-logical-processor usage sample drives each core's activity; no extra sampling.
+    let usage: Vec<f32> = monitor.load().cpu_thread_history.last().cloned().unwrap_or_default();
+    blocking(move || updates::specs::cpu_details(&usage)).await
+}
+
+/// Every memory slot (empty ones included) and the DDR5 module temperatures for the Memory detail view. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn memory_details() -> Result<MemoryDetails, AppError> {
+    blocking(updates::specs::memory_details).await
 }
 
 /// L3 (CCD) groups and per-core CPU masks of processor group 0. Read-only.
