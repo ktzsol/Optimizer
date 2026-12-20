@@ -2,6 +2,7 @@ mod commands;
 mod crash;
 mod datadir;
 pub mod elevation;
+mod mcp_backend;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -72,6 +73,7 @@ fn ipc_builder() -> Builder<tauri::Wry> {
             commands::plan_tweaks,
             commands::plan_revert_all_tweaks,
             commands::apply_tweak_plan,
+            commands::plan_preset,
             commands::keep_display_mode,
             commands::revert_display_mode,
             commands::tweak_history,
@@ -95,7 +97,12 @@ fn ipc_builder() -> Builder<tauri::Wry> {
             commands::remove_answer_file,
             commands::own_installer,
             commands::store_health,
-            commands::legal_doc
+            commands::legal_doc,
+            commands::mcp_status,
+            commands::mcp_set_enabled,
+            commands::mcp_set_write_enabled,
+            commands::mcp_regenerate_token,
+            commands::mcp_activity
         ])
         // Failed commands reject the promise instead of returning a `{status, error}` union.
         .error_handling(ErrorHandlingMode::Throw)
@@ -173,6 +180,59 @@ pub fn export_bindings() {
     ipc_builder()
         .export(specta_typescript::Typescript::default(), BINDINGS_PATH)
         .expect("failed to export TypeScript bindings");
+}
+
+/// Debug builds only: `--mcp-dev-settings enabled=<0|1> write=<0|1> [reset=1]` sets the MCP switches in the history
+/// database the elevated app uses, so a live test can drive the server without clicking. Prints `port=... token=...`
+/// (no token with `reset=1`, which also clears the activity list and the token so a new one is made on next use).
+/// Returns the process exit code. Not compiled into release builds.
+#[cfg(debug_assertions)]
+pub fn mcp_dev_settings(args: &[String]) -> i32 {
+    fn flag(args: &[String], key: &str) -> Option<bool> {
+        let prefix = format!("{key}=");
+        match args.iter().find_map(|a| a.strip_prefix(&prefix))? {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        }
+    }
+    let (Some(enabled), Some(write)) = (flag(args, "enabled"), flag(args, "write")) else {
+        eprintln!("usage: --mcp-dev-settings enabled=<0|1> write=<0|1> [reset=1]");
+        return 1;
+    };
+    let reset = flag(args, "reset") == Some(true);
+    if !elevation::is_elevated() {
+        eprintln!("--mcp-dev-settings must run elevated: it edits the database the elevated app uses.");
+        return 1;
+    }
+    let dir = match datadir::secure_data_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("the secure data folder is unavailable: {e}");
+            return 1;
+        }
+    };
+    let (store, health) = open_store(&dir);
+    if !matches!(health, StoreHealth::Ok) {
+        eprintln!("the history database could not be opened normally ({health:?}); nothing was changed.");
+        return 1;
+    }
+    let shared: SharedStore = Arc::new(Mutex::new(store));
+    let set = |key: &str, value: &str| core_types::lock(&shared).setting_set(key, value);
+    let mut done = set("mcp.enabled", if enabled { "1" } else { "0" }).and_then(|()| set("mcp.write_enabled", if write { "1" } else { "0" }));
+    if reset {
+        done = done.and_then(|()| set("mcp.activity", "[]")).and_then(|()| set("mcp.token", ""));
+    }
+    if let Err(e) = done {
+        eprintln!("could not save the MCP settings: {e}");
+        return 1;
+    }
+    if reset {
+        println!("port={}", mcp::DEFAULT_PORT);
+    } else {
+        println!("port={} token={}", mcp::DEFAULT_PORT, mcp::ensure_token(&shared));
+    }
+    0
 }
 
 /// Next wait between CPU-temperature reader open attempts: doubles, capped at 5 minutes.
@@ -289,6 +349,8 @@ pub fn run() {
             if let Err(e) = store.journal_interrupt_pending(core_types::unix_now()) {
                 eprintln!("could not review earlier journal rows: {e}");
             }
+            // Memory-only means the MCP switches won't survive a restart.
+            let persisted = !matches!(health, StoreHealth::MemoryOnly { .. });
             app.manage(health);
             // Plug/unplug events for the USB page. A failed registration is not fatal: the page
             // falls back to polling (usb_watch_active reports false).
@@ -309,14 +371,16 @@ pub fn run() {
             } else {
                 StorageService::new().with_recycle(Arc::clone(&shared), protected)
             };
-            app.manage(Arc::new(storage));
+            let storage = Arc::new(storage);
+            app.manage(Arc::clone(&storage));
             // The same instance the Startup page uses, so its toggle lock serialises both.
             let startup_service = Arc::new(StartupService::with_store(Arc::clone(&shared)));
             tweaks::register_startup_service(Arc::clone(&startup_service), elevation::is_elevated());
-            app.manage(startup_service);
+            app.manage(Arc::clone(&startup_service));
             app.manage(Arc::new(UpdatesService::new(Arc::clone(&shared))));
             let tweaks_service = Arc::new(TweaksService::new(Arc::clone(&shared), backups.clone()));
             app.manage(Arc::clone(&tweaks_service));
+            let tweaks_service_for_mcp = Arc::clone(&tweaks_service);
             // A refresh-rate change that was waiting for "keep" when the app last stopped goes back now.
             // The timer runs on its own thread, so setup isn't blocked.
             if let Some(confirm) = tweaks_service.recover_display_pending() {
@@ -327,6 +391,11 @@ pub fn run() {
                 backups.clone(),
                 Box::new(|| tweaks::restore::create().map(|o| (o.sequence, o.created))),
             )));
+            // The local MCP server: off until the user turns it on. It uses the same services as the pages.
+            let backend = mcp_backend::AppBackend { app: app.handle().clone(), tweaks: Arc::clone(&tweaks_service_for_mcp), startup: startup_service, storage };
+            let mcp = mcp::McpController::new(Arc::clone(&shared), Arc::new(backend), mcp::DEFAULT_PORT, persisted);
+            mcp.start_if_enabled();
+            app.manage(mcp);
             app.manage(Arc::new(CleanupService::new(shared)));
             Ok(())
         })
@@ -334,6 +403,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
+            // Closes the MCP listener (and frees its port) before the process ends.
+            if let tauri::RunEvent::Exit = event
+                && let Some(mcp) = app.try_state::<Arc<mcp::McpController>>()
+            {
+                mcp.stop();
+            }
             // A refresh rate still waiting for "keep" goes back before the app closes.
             if let tauri::RunEvent::Exit = event
                 && let Some(service) = app.try_state::<Arc<TweaksService>>()

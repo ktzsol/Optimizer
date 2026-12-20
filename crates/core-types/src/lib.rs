@@ -18,6 +18,7 @@ mod error;
 mod hint;
 mod install_media;
 mod interrupts;
+mod mcp;
 mod network;
 mod process;
 mod services;
@@ -56,7 +57,8 @@ pub use tweaks::{
     TweakRunResult, TweakSource, TweakStatus,
 };
 pub use settings::AppSettings;
-pub use setup::{SetupOverview, SetupProfile, SetupTool, SetupToolGroup};
+pub use mcp::{McpActivityEntry, McpOutcome, McpStatus};
+pub use setup::{PresetPlan, SetupOverview, SetupProfile, SetupTool, SetupToolGroup};
 pub use specs::{
     BoardSpecs, CpuCache, CpuCacheKind, CpuCore, CpuSpecs, CpuTopology, L3Group, DiskDetail, DiskDram, DiskHealth, DiskHealthStatus, DiskSpecs, DramTimings, GpuSpecs, HealthSource, MemoryModule, MemorySpecs, OsSpecs,
     RawRegister, SystemSpecs, TimingSet, TimingsStatus,

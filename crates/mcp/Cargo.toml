@@ -1,0 +1,29 @@
+[package]
+name = "mcp"
+description = "Local-only MCP (Model Context Protocol) server so a user's own AI agent can use Optimizer"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types = { path = "../core-types" }
+store = { path = "../store" }
+serde.workspace = true
+serde_json = "1"
+getrandom = "0.3"
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+# No `macros` feature: tokio-macros is not part of the build.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+# SO_EXCLUSIVEADDRUSE must be set before bind, which std's TcpListener::bind can't do.
+socket2 = "0.6"
+windows = { version = "0.62", features = ["Win32_Networking_WinSock"] }

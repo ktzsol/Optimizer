@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core-types", "crates/net", "crates/startup", "crates/tweaks", "crates/storage", "crates/store", "crates/sysinfo-proc", "crates/updates", "crates/interrupts", "crates/setup", "crates/install-media", "crates/usb", "crates/netinfo", "src-tauri"]
+members = ["crates/core-types", "crates/net", "crates/startup", "crates/tweaks", "crates/storage", "crates/store", "crates/sysinfo-proc", "crates/updates", "crates/interrupts", "crates/setup", "crates/install-media", "crates/usb", "crates/netinfo", "crates/mcp", "src-tauri"]
 
 [workspace.package]
 edition = "2024"

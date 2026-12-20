@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { AlertDialog } from "../components/AlertDialog";
+import { McpPanel } from "../components/McpPanel";
 import { commands, type AppSettings, type LegalDoc } from "../bindings";
 import { describeError } from "../lib/errors";
 
@@ -98,6 +99,7 @@ export default function Settings({ settings, version, elevated, loadError, onRet
           </AlertDialog>
         )}
       </div>
+      <McpPanel />
     </section>
   );
 }

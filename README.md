@@ -39,6 +39,62 @@ Builds are not code-signed yet, so Windows SmartScreen may show "Windows protect
 
 You are still responsible for your own backups; see the license.
 
+## Connecting an AI agent (MCP)
+
+Optimizer can run a small local server that speaks the Model Context Protocol (MCP), so an AI agent you run yourself (Claude Code, Claude Desktop, VS Code and others) can read what Optimizer shows and, if you allow it, make the same changes the app makes. It is off by default and nothing listens until you turn it on.
+
+**Switches.** Both are in Settings, under "AI agents (MCP)":
+
+1. "Allow AI agents to connect (MCP server)" starts the server. It listens on `127.0.0.1` only, at `http://127.0.0.1:47391/mcp`, and only while Optimizer is open. Agents need the token shown in the same panel, and can then read: system overview, tweaks, presets, services, startup items and drive health.
+2. "Allow agents to make changes" lets agents apply and undo tweaks and presets, start, stop and reconfigure services, and turn startup items on or off. It is off by default and only works while the first switch is on. Read the warning next to it: *This lets any program running as you on this PC make administrator-level changes through Optimizer without a UAC prompt, as long as it has the token: apply and undo tweaks and presets, start, stop and reconfigure services, and turn startup items on or off. The same rules as in the app apply. Turn it off when you don't need it.* Some things can only be done in the app: security settings, the refresh rate tweak, and services Windows needs.
+
+Every change an agent makes is listed in the same panel ("Changes made through MCP").
+
+**Claude Code**
+
+```
+claude mcp add --transport http optimizer http://127.0.0.1:47391/mcp --header "Authorization: Bearer <token>"
+```
+
+**Claude Desktop** (`claude_desktop_config.json`; needs [Node.js](https://nodejs.org/), because it connects through the `mcp-remote` bridge)
+
+```json
+{
+  "mcpServers": {
+    "optimizer": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote@0.16.6", "http://127.0.0.1:47391/mcp", "--header", "Authorization:${AUTH_HEADER}", "--transport", "http-only", "--allow-http"],
+      "env": { "AUTH_HEADER": "Bearer <token>" }
+    }
+  }
+}
+```
+
+**VS Code** (`.vscode/mcp.json`; VS Code asks for the token once and keeps it out of the file)
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "optimizer-token", "description": "Optimizer MCP token", "password": true }
+  ],
+  "servers": {
+    "optimizer": {
+      "type": "http",
+      "url": "http://127.0.0.1:47391/mcp",
+      "headers": { "Authorization": "Bearer ${input:optimizer-token}" }
+    }
+  }
+}
+```
+
+**Tools.** Read: `get_system_overview`, `list_tweaks`, `list_presets`, `list_services`, `list_startup_items`, `get_drive_health`, `get_mcp_activity`. Change (need the second switch): `apply_tweaks`, `undo_tweaks`, `apply_preset`, `control_service`, `set_service_start_type`, `set_startup_item_enabled`.
+
+**Things to know**
+
+- The token ends up in your agent's own configuration, where any program running as you can read it. Regenerate it in Settings if it may have leaked; the old one stops working at once.
+- The server runs only while Optimizer is open. While Optimizer is closed, another program could listen on port 47391 and catch the token an agent sends. If in doubt, regenerate the token.
+- If port 47391 is already taken when you turn the switch on, the server stays off and Settings says so. It never picks another port.
+
 ## Uninstall
 
 Use Settings > Apps > Installed apps. Uninstalling does not delete the data folder `%ProgramData%\com.ktzsol.optimizer`; remove it manually as an administrator if you want it gone (details in [PRIVACY.md](PRIVACY.md)).

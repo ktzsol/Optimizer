@@ -55,6 +55,7 @@ const COMMANDS: &[&str] = &[
     "plan_tweaks",
     "plan_revert_all_tweaks",
     "apply_tweak_plan",
+    "plan_preset",
     "keep_display_mode",
     "revert_display_mode",
     "tweak_history",
@@ -79,6 +80,11 @@ const COMMANDS: &[&str] = &[
     "own_installer",
     "store_health",
     "legal_doc",
+    "mcp_status",
+    "mcp_set_enabled",
+    "mcp_set_write_enabled",
+    "mcp_regenerate_token",
+    "mcp_activity",
 ];
 
 fn main() {
