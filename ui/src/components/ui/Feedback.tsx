@@ -63,20 +63,26 @@ export function Badge({ tone, children }: { tone: "low" | "medium" | "high" | "n
   return <span className={cx("badge", tone)}>{children}</span>;
 }
 
-export function Chip({ tone = "plain", children }: { tone?: "new" | "changed" | "plain"; children: ReactNode }) {
-  return <span className={cx("chip", tone)}>{children}</span>;
+export function Chip({ tone = "plain", title, children }: { tone?: "new" | "changed" | "plain"; title?: string; children: ReactNode }) {
+  return (
+    <span className={cx("chip", tone)} title={title}>
+      {children}
+    </span>
+  );
 }
 
-/** `value` is 0..1; null shows an indeterminate bar. */
+/** `value` is 0..1 (null shows an indeterminate bar); assistive tech hears it on a 0..100 scale. */
 export function ProgressBar({
   value,
   tone = "default",
   role = "progressbar",
   "aria-label": ariaLabel,
+  "aria-valuetext": ariaValueText,
 }: {
   value: number | null;
   tone?: "default" | "warn" | "bad";
   "aria-label": string;
+  "aria-valuetext"?: string;
   role?: "progressbar" | "meter";
 }) {
   const clamped = value === null ? null : Math.min(1, Math.max(0, value));
@@ -86,8 +92,9 @@ export function ProgressBar({
       role={role}
       aria-label={ariaLabel}
       aria-valuemin={0}
-      aria-valuemax={1}
-      aria-valuenow={clamped ?? undefined}
+      aria-valuemax={100}
+      aria-valuenow={clamped === null ? undefined : Math.round(clamped * 100)}
+      aria-valuetext={ariaValueText}
     >
       <div className="progress-fill" style={clamped === null ? undefined : { width: `${clamped * 100}%` }} />
     </div>

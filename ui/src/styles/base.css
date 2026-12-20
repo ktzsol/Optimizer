@@ -57,6 +57,7 @@ h1 {
 
 /* The page scroller. No padding, so a sticky element with top: 0 sits flush with the top of the scroll area. */
 .content {
+  position: relative; /* contains absolutely positioned descendants (.sr-only), so they cannot extend the document */
   min-width: 0;
   min-height: 0;
   overflow-y: auto;

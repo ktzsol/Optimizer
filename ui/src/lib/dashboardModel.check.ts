@@ -17,7 +17,7 @@ import {
   formatUptime,
   formatUsedOf,
   formatWatts,
-  homeLayout,
+  OVERVIEW_CARDS,
   isLowSpace,
   lastCompleted,
   mergeActivity,
@@ -228,25 +228,13 @@ assert.deepEqual(
   [],
 );
 
-// homeLayout
-const layout = homeLayout(PAGES);
-const slotKey = (s: ReturnType<typeof homeLayout>[number]) => `${s.kind === "page" ? s.page.id : s.id}/${s.size}`;
-assert.deepEqual(layout.slice(0, 5).map(slotKey), ["monitor/2x2", "storage/1x2", "specs/1x1", "network/1x1", "security/1x1"]);
-assert.equal(layout[0].kind, "monitor");
-assert.equal(layout[3].kind, "page");
-assert.deepEqual(
-  layout.slice(5).map(slotKey),
-  ["setup", "updates", "cleanup", "startup", "processes", "tweaks", "services", "usb", "interrupts", "settings"].map((id) => `${id}/1x1`),
+// OVERVIEW_CARDS
+assert.equal(new Set(OVERVIEW_CARDS).size, OVERVIEW_CARDS.length);
+assert.equal(
+  OVERVIEW_CARDS.every((id) => PAGES.some((p) => p.id === id)),
+  true,
 );
-assert.deepEqual(
-  layout.flatMap((s) => (s.kind === "page" ? [s.page.id] : [])).sort(),
-  PAGES.map((p) => p.id).sort(),
-);
-assert.equal(layout.length, PAGES.length + 1);
-const noStorage = homeLayout(PAGES.filter((p) => p.id !== "storage"));
-assert.equal(noStorage[2].kind, "page");
-assert.equal(noStorage[2].kind === "page" && noStorage[2].page.id, "network");
-assert.equal(noStorage.some((s) => s.kind === "page" && s.page.id === "storage"), false);
+assert.deepEqual([...OVERVIEW_CARDS], ["storage", "specs", "network", "security", "tweaks", "processes", "cleanup", "startup", "settings"]);
 
 // monitor helpers
 assert.equal(HEATMAP_COLUMNS, 30);

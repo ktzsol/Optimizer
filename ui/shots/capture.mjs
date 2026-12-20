@@ -22,14 +22,18 @@ import { fileURLToPath } from "node:url";
 // ---------------------------------------------------------------------------------------------
 
 export const SHOTS = [
-  { name: "overview", steps: "nav:dashboard", width: 1400, height: 900 },
-  { name: "overview", steps: "nav:dashboard", width: 900, height: 560 },  { name: "services", steps: "nav:services", width: 1400, height: 900 },
+  { name: "overview", steps: "nav:dashboard;wait:2600", width: 1400, height: 900 },
+  { name: "overview", steps: "nav:dashboard;wait:2600", width: 900, height: 560 },
+  { name: "overview", steps: "nav:dashboard;wait:2600", width: 1400, height: 900, scheme: "dark" },
+  { name: "overview-drive-menu", steps: "wait:600;context:[data-drive-menu]", width: 1400, height: 900 },
+  { name: "services", steps: "nav:services", width: 1400, height: 900 },
   { name: "services", steps: "nav:services", width: 900, height: 560 },
   { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 1400, height: 900 },
   { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 900, height: 560 },
-  { name: "services-menu", steps: "nav:services;context:.svc-row:nth-of-type(6)", width: 1400, height: 900 },
-  { name: "overview", steps: "nav:dashboard", width: 1400, height: 900, scheme: "dark" },
   { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 900, height: 560, scheme: "dark" },
+  { name: "services-menu", steps: "nav:services;context:.svc-row:nth-of-type(6)", width: 1400, height: 900 },
+  { name: "services-filter", steps: "nav:services;click:.select-button", width: 900, height: 560 },
+  { name: "services-standard-user", steps: "nav:services", width: 900, height: 560, elevated: 0 },
   { name: "tabs-more", steps: "click:[data-tabs-more]", width: 900, height: 560 },
   { name: "tabs-more", steps: "click:[data-tabs-more]", width: 1100, height: 720 },
   { name: "tabs", steps: "", width: 1400, height: 900, scheme: "dark" },
@@ -243,12 +247,12 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1 }, 
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
     const data = JSON.parse(
       await evalStr(
-        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
+        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', d: document.documentElement.dataset.docscroll === '1', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
       ),
     );
     let error = data.e;
     if (!error && scheme === "dark" && data.s !== "dark") error = "prefers-color-scheme: dark did not apply";
-    const out = { hscroll: JSON.parse(data.h), error, notes };
+    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, error, notes };
     if (wantPng) {
       const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
       out.png = Buffer.from(shot.data, "base64");
@@ -295,11 +299,12 @@ async function main() {
   const results = [];
   for (const e of todo) {
     const { width, height } = e.job;
-    const rec = { name: e.name, width, height, hscroll: [], error: null };
+    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, error: null };
     let status = "ok";
     try {
       const r = await runJob(e.job, e.png);
       rec.hscroll = r.hscroll;
+      rec.docScroll = r.docScroll;
       rec.error = r.error;
       if (e.png && !r.error) {
         const size = pngSize(r.png);
@@ -312,19 +317,20 @@ async function main() {
       }
       if (rec.error) status = "ERROR";
       else if (rec.hscroll.length > 0) status = "HSCROLL";
+      else if (rec.docScroll) status = "DOCSCROLL";
       if (r.notes.length > 0 && status !== "ERROR") process.stdout.write(`  page exceptions: ${r.notes.slice(0, 2).join(" | ")}\n`);
     } catch (err) {
       rec.error = err instanceof Error ? err.message : String(err);
       status = "ERROR";
     }
     results.push(rec);
-    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : "";
+    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : "";
     process.stdout.write(`${status.padEnd(7)} ${e.label}${extra}\n`);
   }
 
   writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(results, null, 2) + "\n");
   if (unmocked.size > 0) process.stdout.write(`unmocked commands seen: ${[...unmocked].join(", ")}\n`);
-  const bad = results.filter((r) => r.error || r.hscroll.length > 0).length;
+  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || r.docScroll).length;
   process.stdout.write(`${results.length - bad} of ${results.length} clean; audit written to ${path.relative(process.cwd(), path.join(outDir, "audit.json"))}\n`);
   return bad > 0 ? 1 : 0;
 }

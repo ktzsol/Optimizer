@@ -1,5 +1,5 @@
 import type { CpuTopology, DefragStatus, DramTimings, DriveInfo, GpuSpecs, JournalEntry, ProcessInfo, SecurityStatus, TweakList } from "../bindings";
-import type { PageMeta } from "./pages.ts";
+import type { Page } from "./pages.ts";
 
 /** "under a minute", "Xm", "Xh Ym" or "Xd Yh". */
 export function formatUptime(secs: number): string {
@@ -187,7 +187,7 @@ export function formatUsedOf(used: number | null, total: number | null): string 
   return `${(used / scale).toFixed(1)} / ${(total / scale).toFixed(1)} ${SIZE_UNITS[unit]}`;
 }
 
-/** One-line primary DRAM timings for the Home gauge, or the reason they're unavailable. */
+/** One-line primary DRAM timings for the Overview gauge, or the reason they're unavailable. */
 export function timingsText(t: DramTimings | null): string {
   if (t === null) return "…";
   switch (t.status) {
@@ -205,7 +205,7 @@ export function timingsText(t: DramTimings | null): string {
   }
 }
 
-/** Second RAM detail column for Home: refresh and secondary timings, in clocks (full ns values are on the Specs page). "…" while loading; empty when the load failed or no timings were read (the column is then not rendered). Null values are skipped. */
+/** Second RAM detail column for Overview: refresh and secondary timings, in clocks (full ns values are on the Specs page). "…" while loading; empty when the load failed or no timings were read (the column is then not rendered). Null values are skipped. */
 export function ramTimingsDetails(t: DramTimings | null, failed: boolean): string[] {
   if (t === null) return failed ? [] : ["…"];
   if (t.status !== "ok" || t.timings === null) return [];
@@ -218,28 +218,18 @@ export function ramTimingsDetails(t: DramTimings | null, failed: boolean): strin
   return lines;
 }
 
-/** Home tile size in grid units (width x height). */
-export type HomeTileSize = "2x2" | "1x2" | "1x1";
-export type HomeSlot =
-  | { kind: "page"; page: PageMeta; size: HomeTileSize }
-  | { kind: "monitor"; id: "monitor"; label: "Monitor"; size: "2x2" };
-
-/** Home grid order: the Monitor tile and Storage first, then Specs, Network, Security, then the rest. */
-export function homeLayout(pages: PageMeta[]): HomeSlot[] {
-  const find = (id: string) => pages.find((p) => p.id === id);
-  const lead: HomeSlot[] = [{ kind: "monitor", id: "monitor", label: "Monitor", size: "2x2" }];
-  const add = (id: string, size: HomeTileSize) => {
-    const page = find(id);
-    if (page) lead.push({ kind: "page", page, size });
-  };
-  add("storage", "1x2");
-  add("specs", "1x1");
-  add("network", "1x1");
-  add("security", "1x1");
-  const used = new Set(["storage", "specs", "network", "security"]);
-  const rest: HomeSlot[] = pages.filter((p) => !used.has(p.id)).map((page) => ({ kind: "page", page, size: "1x1" }));
-  return [...lead, ...rest];
-}
+/** Summary cards on Overview, in display order. The Monitor card comes first and is not a page. */
+export const OVERVIEW_CARDS: readonly Exclude<Page, "dashboard">[] = [
+  "storage",
+  "specs",
+  "network",
+  "security",
+  "tweaks",
+  "processes",
+  "cleanup",
+  "startup",
+  "settings",
+];
 
 /** Columns (samples) in the per-thread CPU heatmap; mirrors CPU_THREAD_HISTORY in sysinfo-proc monitor.rs (2 s samples → 60 s). */
 export const HEATMAP_COLUMNS = 30;

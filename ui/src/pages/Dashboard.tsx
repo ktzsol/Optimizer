@@ -14,6 +14,8 @@ import {
   type SystemSpecs,
   type TweakList,
 } from "../bindings";
+import ContextMenu, { type MenuItem } from "../components/ContextMenu";
+import { Button, Card, Chip, Notice, PageHeader, Pill, ProgressBar, Section, useContextMenu } from "../components/ui";
 import { describeError } from "../lib/errors";
 import { formatBytes, formatStart } from "../lib/format";
 import { useLatestRequest } from "../lib/useLatestRequest";
@@ -22,7 +24,7 @@ import { useNetworkStatus } from "../lib/useNetworkStatus";
 import { connectivityStatus, networkTileStats } from "../lib/networkModel";
 import { historyStatusLabel, historyKindLabel } from "../lib/tweakText";
 import { interruptKindLabel, journalTargetName } from "../lib/interruptsText";
-import { PAGES, type Page } from "../lib/pages";
+import { OVERVIEW_LABEL, PAGES, type Page } from "../lib/pages";
 import {
   HEATMAP_COLUMNS,
   canDefrag,
@@ -36,7 +38,7 @@ import {
   latestThreads,
   threadGroups,
   heatmapHeight,
-  homeLayout,
+  OVERVIEW_CARDS,
   formatTempC,
   formatWatts,
   formatUptime,
@@ -99,45 +101,23 @@ function applySettled<T>(set: Dispatch<SetStateAction<Source<T>>>, r: PromiseSet
   else set((s) => ({ ...s, error: describeError(r.reason), loading: false }));
 }
 
-function Bar({ percent, label, warn, warnAt }: { percent: number | null; label: string; warn?: boolean; warnAt?: number }) {
-  if (percent === null) return null;
-  const p = Math.round(percent);
-  const red = warn || (warnAt != null && p >= warnAt);
-  return (
-    <div className={`dash-bar${red ? " warn" : ""}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p} aria-label={label}>
-      <span style={{ width: `${p}%` }} />
-    </div>
-  );
-}
+type Tone = "good" | "warn" | "bad" | "neutral";
 
-type Tone = "bad" | "warn" | "neutral";
-
-/** Small status pill: a coloured dot plus a label. `srSuffix` adds screen-reader-only text. */
-function Pill({ tone, children, srSuffix }: { tone: Tone; children: ReactNode; srSuffix?: string }) {
-  return (
-    <span className={`dash-pill ${tone}`}>
-      <span className="dash-pill-dot" aria-hidden="true" />
-      {children}
-      {srSuffix && <span className="sr-only">{srSuffix}</span>}
-    </span>
-  );
-}
-
-/** One labelled row of a `dl.dash-stats` list. */
+/** One labelled row of a `dl.kv` list. */
 function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="dash-stat">
+    <>
       <dt>{label}</dt>
       <dd>{children}</dd>
-    </div>
+    </>
   );
 }
 
 function Stats({ children }: { children: ReactNode }) {
-  return <dl className="dash-stats">{children}</dl>;
+  return <dl className="kv">{children}</dl>;
 }
 
-/** Label left, value right, bar underneath. */
+/** Label (with its pills) left, value right, bar underneath. */
 function Meter({
   label,
   ariaLabel,
@@ -153,13 +133,15 @@ function Meter({
   warn?: boolean;
   warnAt?: number;
 }) {
+  const p = percent === null ? null : Math.round(percent);
+  const red = warn || (warnAt != null && p !== null && p >= warnAt);
   return (
-    <div className="dash-meter">
-      <div className="dash-meter-head">
-        <span className="dash-meter-label">{label}</span>
-        <span className="dash-meter-value">{valueText}</span>
+    <div className="overview-meter">
+      <div className="overview-meter-head">
+        <span className="overview-meter-label">{label}</span>
+        <span className="overview-meter-value">{valueText}</span>
       </div>
-      <Bar percent={percent} label={ariaLabel} warn={warn} warnAt={warnAt} />
+      {p !== null && <ProgressBar role="meter" value={p / 100} tone={red ? "bad" : "default"} aria-label={ariaLabel} />}
     </div>
   );
 }
@@ -291,48 +273,8 @@ function ThreadHistory({ history }: { history: (number | null)[][] }) {
           )}
         </svg>
       )}
-      <span className="dash-gauge-detail">{n === 0 ? "…" : `${n} threads · last ${seconds} s`}</span>
+      <span className="mon-heat-detail">{n === 0 ? "…" : `${n} threads · last ${seconds} s`}</span>
     </div>
-  );
-}
-
-/** Page card: the heading button (stretched over the whole card) opens the page; the body is plain text. */
-function Tile({
-  id,
-  title,
-  description,
-  onOpen,
-  errors,
-  status,
-  children,
-  className,
-}: {
-  id: string;
-  title: string;
-  description: string;
-  onOpen: () => void;
-  errors?: (string | null)[];
-  status?: { tone: Tone; text: string } | null;
-  children?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <article className={className ? `dash-tile ${className}` : "dash-tile"}>
-      <div className="dash-tile-head">
-        <h3>
-          <button type="button" className="dash-card-link" data-page-card={id} onClick={onOpen}>
-            {title}
-            <span className="dash-chevron" aria-hidden="true">
-              ›
-            </span>
-          </button>
-        </h3>
-        {status && <Pill tone={status.tone}>{status.text}</Pill>}
-      </div>
-      <p className="muted dash-desc">{description}</p>
-      <ErrorList errors={errors ?? []} />
-      {children}
-    </article>
   );
 }
 
@@ -341,9 +283,9 @@ function ErrorList({ errors }: { errors: (string | null)[] }) {
     <>
       {errors.map((e, i) =>
         e ? (
-          <p key={i} role="alert" className="notice error">
+          <Notice key={i} tone="error" role="alert">
             {e}
-          </p>
+          </Notice>
         ) : null,
       )}
     </>
@@ -352,6 +294,10 @@ function ErrorList({ errors }: { errors: (string | null)[] }) {
 
 function Loading() {
   return <p className="muted">Loading…</p>;
+}
+
+function driveName(d: Pick<DriveInfo, "id" | "label">): string {
+  return d.label ? `${d.id} ${d.label}` : d.id;
 }
 
 function activityText(a: ActivityItem, tweakTitle: (id: string) => string): string {
@@ -427,7 +373,7 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
   const [defrag, setDefrag] = useState<DefragStatus | null>(null);
   const [defragError, setDefragError] = useState<{ driveId: string; message: string } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  // Picks up a job that is still running (or just finished) when the user comes back to Home.
+  // Picks up a job that is still running (or just finished) when the user comes back to Overview.
   useEffect(() => {
     if (!active) return;
     commands.defragStatus().then(
@@ -451,6 +397,14 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
     { enabled: active && defrag?.state === "running", intervalMs: 2000, pauseWhenHidden: true, immediate: false },
   );
   const defragRunning = defrag?.state === "running";
+  // Right-click menu on a drive block (only drives with a Defragment button).
+  const driveMenu = useContextMenu<string>();
+  const { target: driveMenuTarget, close: closeDriveMenu } = driveMenu;
+  const menuDrive = driveMenuTarget ? drives.data?.find((d) => d.id === driveMenuTarget.value && canDefrag(d)) : undefined;
+  // The drive can disappear from the list while its menu is open: close the menu with it.
+  useEffect(() => {
+    if (driveMenuTarget && drives.data && !menuDrive) closeDriveMenu();
+  }, [driveMenuTarget, drives.data, menuDrive, closeDriveMenu]);
   function startDefrag(driveId: string) {
     setConfirmId(null);
     setDefragError(null);
@@ -577,15 +531,9 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
               details={[formatGhz(l.cpuMhz), `Power ${formatWatts(l.cpuPowerW)}`, latest ? `${latest.length} threads` : "…"]}
             >
               <div className="mon-extra">
-                <button
-                  type="button"
-                  className="button small"
-                  aria-expanded={showHistory}
-                  aria-controls="mon-history"
-                  onClick={() => setShowHistory((v) => !v)}
-                >
+                <Button size="small" aria-expanded={showHistory} aria-controls="mon-history" onClick={() => setShowHistory((v) => !v)}>
                   {showHistory ? "Hide last 60 s" : "Show last 60 s"}
-                </button>
+                </Button>
               </div>
             </MonStat>
           </div>
@@ -629,6 +577,22 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
       </div>
     );
 
+  function driveMenuItems(d: DriveInfo): MenuItem[] {
+    const items: MenuItem[] = [
+      {
+        kind: "action",
+        label: "Defragment",
+        disabled: defragRunning || elevated !== true || confirmId === d.id,
+        onSelect: () => {
+          setConfirmId(d.id);
+          setDefragError(null);
+        },
+      },
+    ];
+    if (elevated === false) items.push({ kind: "note", label: "Needs administrator" });
+    return items;
+  }
+
   const bodies: Record<string, { errors?: (string | null)[]; status?: { tone: Tone; text: string } | null; body: ReactNode }> = {
     cleanup: {
       errors: [cleanups.error],
@@ -647,19 +611,33 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
         ) : drives.data.length === 0 ? (
           <p className="muted">No drives found.</p>
         ) : (
-          <div className="dash-meters">
+          <div className="overview-drives">
             {drives.data.map((d) => {
               const low = isLowSpace(d);
-              const name = d.label ? `${d.id} ${d.label}` : d.id;
+              const name = driveName(d);
               const mine = defrag?.driveId === d.id ? defrag : null;
+              const defraggable = canDefrag(d);
               return (
-                <div key={d.id} className="dash-drive">
+                <div
+                  key={d.id}
+                  className="overview-drive"
+                  data-drive-menu={defraggable ? "" : undefined}
+                  onContextMenu={defraggable ? driveMenu.bind(d.id).onContextMenu : undefined}
+                >
                   <Meter
                     label={
                       <>
                         {name}
-                        {d.isSystem && <Pill tone="neutral">System</Pill>}
-                        {low && <Pill tone="bad">Low space</Pill>}
+                        {d.isSystem && (
+                          <Pill tone="neutral" dot>
+                            System
+                          </Pill>
+                        )}
+                        {low && (
+                          <Pill tone="bad" dot>
+                            Low space
+                          </Pill>
+                        )}
                       </>
                     }
                     ariaLabel={`${name} used`}
@@ -667,22 +645,21 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
                     percent={percentOf(d.used, d.total)}
                     warn={low}
                   />
-                  {canDefrag(d) && (
-                    <div className="dash-drive-action">
+                  {defraggable && (
+                    <div className="overview-drive-action">
                       {confirmId === d.id ? (
                         <>
-                          <span className="muted">Can take hours and can't be stopped from here.</span>
-                          <button type="button" className="button small" onClick={() => startDefrag(d.id)}>
+                          <span className="muted-inline">Can take hours and can't be stopped from here.</span>
+                          <Button size="small" onClick={() => startDefrag(d.id)}>
                             Start
-                          </button>
-                          <button type="button" className="button small" onClick={() => setConfirmId(null)}>
+                          </Button>
+                          <Button size="small" onClick={() => setConfirmId(null)}>
                             Cancel
-                          </button>
+                          </Button>
                         </>
                       ) : (
-                        <button
-                          type="button"
-                          className="button small"
+                        <Button
+                          size="small"
                           disabled={defragRunning || elevated !== true}
                           onClick={() => {
                             setConfirmId(d.id);
@@ -690,19 +667,19 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
                           }}
                         >
                           Defragment
-                        </button>
+                        </Button>
                       )}
-                      {elevated === false && <span className="muted">Needs administrator</span>}
+                      {elevated === false && <span className="muted-inline">Needs administrator</span>}
                       {mine && (
-                        <span className={mine.state === "failed" ? "dash-drive-error" : "muted"} role="status">
+                        <span className={mine.state === "failed" ? "result bad" : "muted-inline"} role="status">
                           {defragText(mine)}
                         </span>
                       )}
                       {mine?.state === "running" && (
-                        <span className="muted">Runs in the background; Windows' Optimize Drives can stop it.</span>
+                        <span className="muted-inline">Runs in the background; Windows' Optimize Drives can stop it.</span>
                       )}
                       {defragError?.driveId === d.id && (
-                        <span role="alert" className="dash-drive-error">
+                        <span role="alert" className="result bad">
                           {defragError.message}
                         </span>
                       )}
@@ -767,11 +744,12 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
               </Stat>
             </Stats>
             {secSummary.off > 0 && (
-              <ul className="dash-pills">
+              <ul className="overview-pills">
                 {secSummary.offIds.slice(0, 5).map((id) => (
                   <li key={id}>
-                    <Pill tone="bad" srSuffix=" (off)">
+                    <Pill tone="bad" dot>
                       {secLabel(id)}
+                      <span className="sr-only"> (off)</span>
                     </Pill>
                   </li>
                 ))}
@@ -796,7 +774,9 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
             />
             {tweakSummary.partial > 0 && (
               <div>
-                <Pill tone="warn">{tweakSummary.partial} partial</Pill>
+                <Pill tone="warn" dot>
+                  {tweakSummary.partial} partial
+                </Pill>
               </div>
             )}
           </>
@@ -833,66 +813,87 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
   };
 
   return (
-    <section>
-      <div className="title-row">
-        <h1>Home</h1>
-        <button type="button" className="button" onClick={refresh} disabled={busy}>
-          Refresh
-        </button>
-      </div>
-      <p className="muted">Your PC at a glance. Open any card for the full page.</p>
+    <section className="page overview">
+      <PageHeader
+        title={OVERVIEW_LABEL}
+        actions={
+          <Button onClick={refresh} disabled={busy}>
+            Refresh
+          </Button>
+        }
+      >
+        Your PC at a glance. Open any card for the full page.
+      </PageHeader>
 
-      <div className="home-grid-wrap">
-        <div className="dash-grid home-grid">
-          {homeLayout(PAGES).map((s) =>
-            s.kind === "monitor" ? (
-              <article key="monitor" className="dash-tile home-tile-2x2 dash-tile-static" aria-labelledby="home-monitor-title">
-                <div className="dash-tile-head">
-                  <h3 id="home-monitor-title">Monitor</h3>
-                </div>
-                <p className="muted dash-desc">Live CPU, GPU and memory use.</p>
-                <ErrorList errors={[load.error]} />
-                {monitorBody}
-              </article>
-            ) : (
-              <Tile
-                key={s.page.id}
-                className={`home-tile-${s.size}`}
-                id={s.page.id}
-                title={s.page.label}
-                description={s.page.description}
-                onOpen={() => onNavigate(s.page.id)}
-                errors={bodies[s.page.id]?.errors}
-                status={bodies[s.page.id]?.status}
-              >
-                {bodies[s.page.id]?.body}
-              </Tile>
-            ),
-          )}
-        </div>
+      <div className="overview-grid">
+        <Card className="overview-monitor" title="Monitor" headingLevel={2}>
+          <p className="muted card-desc">Live CPU, GPU and memory use.</p>
+          <ErrorList errors={[load.error]} />
+          {monitorBody}
+        </Card>
+        {OVERVIEW_CARDS.map((id) => {
+          const page = PAGES.find((p) => p.id === id);
+          if (!page) return null;
+          const b = bodies[id];
+          return (
+            <Card
+              key={id}
+              headingLevel={2}
+              title={
+                <button type="button" className="card-link" title={page.description} onClick={() => onNavigate(id)}>
+                  {page.label}
+                  <span className="card-link-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+              }
+              status={
+                b?.status ? (
+                  <Pill tone={b.status.tone} dot>
+                    {b.status.text}
+                  </Pill>
+                ) : undefined
+              }
+            >
+              <p className="muted card-desc">{page.description}</p>
+              <ErrorList errors={b?.errors ?? []} />
+              {b?.body}
+            </Card>
+          );
+        })}
       </div>
 
-      <section className="home-group" aria-labelledby="home-recent">
-        <h2 id="home-recent">Recent changes</h2>
+      <Section title="Recent changes">
         <ErrorList errors={[tweakLog.error, interruptLog.error]} />
         {!logsReady ? (
           <Loading />
         ) : activity.length === 0 ? (
           <p className="muted">No changes made with this app yet.</p>
         ) : (
-          <ul className="journal" aria-label="Recent changes">
+          <ul className="group overview-recent" aria-label="Recent changes">
             {activity.map((a) => (
-              <li key={`${a.area}-${a.id}`} className="dash-recent-row">
-                <span className={`chip ${a.status === "ok" ? "new" : "changed"}`}>{historyStatusLabel(a.status)}</span>
-                <time className="dash-time">{formatStart(a.at)}</time>
-                <span className="dash-recent-text">
+              <li key={`${a.area}-${a.id}`} className="group-row">
+                <Chip tone={a.status === "ok" ? "new" : "changed"}>{historyStatusLabel(a.status)}</Chip>
+                <time className="overview-time">{formatStart(a.at)}</time>
+                <span className="overview-recent-text">
                   {a.area}: {activityText(a, tweakTitle)}
                 </span>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Section>
+
+      {driveMenuTarget && menuDrive && (
+        <ContextMenu
+          key={`${menuDrive.id}:${driveMenuTarget.x}:${driveMenuTarget.y}`}
+          x={driveMenuTarget.x}
+          y={driveMenuTarget.y}
+          items={driveMenuItems(menuDrive)}
+          onClose={closeDriveMenu}
+          label={`${driveName(menuDrive)} actions`}
+        />
+      )}
     </section>
   );
 }

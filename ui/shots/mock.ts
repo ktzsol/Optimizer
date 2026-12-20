@@ -28,12 +28,15 @@ import type {
   ServiceStartType,
   ServiceStatus,
   ServicesList,
+  SetupOverview,
+  StartupScan,
   StoreHealth,
   SystemLoad,
   SystemSpecs,
   TweakInfo,
   TweakList,
   UpdateCheckProgress,
+  UsbTopology,
   VendorHints,
 } from "../src/bindings";
 import { PAGES } from "../src/lib/pages";
@@ -563,6 +566,228 @@ function buildServices(): ServiceInfo[] {
 const SERVICES = buildServices();
 
 // ---------------------------------------------------------------------------------------------
+// Setup, Startup and USB fixtures (small: they only need to render the pages plausibly)
+// ---------------------------------------------------------------------------------------------
+
+const SETUP_OVERVIEW: SetupOverview = {
+  profiles: [
+    {
+      id: "gaming",
+      name: "Gaming",
+      description: "Turns off background features that cost frame time. Nothing a game needs is removed.",
+      notes: ["Game DVR recording stops working.", "Background app activity is reduced."],
+      tweakIds: ["game_dvr_off", "power_throttling_off"],
+    },
+    {
+      id: "privacy",
+      name: "Privacy",
+      description: "Reduces telemetry and advertising features that send data to Microsoft.",
+      notes: ["Some personalised suggestions disappear."],
+      tweakIds: ["telemetry_min", "ad_id_off"],
+    },
+    {
+      id: "minimal",
+      name: "Minimal",
+      description: "Only the safest changes: nothing that affects how Windows behaves day to day.",
+      notes: [],
+      tweakIds: ["ad_id_off"],
+    },
+  ],
+  tools: [
+    { id: "chipset-amd", name: "AMD chipset drivers", purpose: "Chipset and power-plan drivers for AMD boards.", url: "https://www.amd.com/en/support", group: "chipset" },
+    { id: "ninite", name: "Ninite", purpose: "Installs common apps in one go.", url: "https://ninite.com", group: "apps" },
+    { id: "rufus", name: "Rufus", purpose: "Creates a bootable Windows install USB.", url: "https://rufus.ie", group: "installMedia" },
+  ],
+  activationCommand: "irm https://example.invalid/activate | iex",
+};
+
+const STARTUP_SCAN: StartupScan = {
+  entries: [
+    {
+      id: "a1b2c3d4e5f60718",
+      name: "Steam",
+      source: "run",
+      scope: "user",
+      location: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+      command: "\"C:\\Program Files (x86)\\Steam\\steam.exe\" -silent",
+      exePath: "C:\\Program Files (x86)\\Steam\\steam.exe",
+      targetPath: null,
+      state: "enabled",
+      canToggle: true,
+      toggleBlockedReason: null,
+      signature: { status: "signed", publisher: "Valve Corp.", catalogSigned: false, microsoftRooted: false },
+      score: 5,
+      risk: "low",
+      reasons: [{ code: "signed", text: "Signed by a known publisher.", weight: -5 }],
+      isWindowsComponent: false,
+      isNew: false,
+      changed: false,
+      firstSeen: BASE_TIME - 90 * 86400,
+      note: null,
+      dependents: [],
+      fileMissing: false,
+    },
+    {
+      id: "0f9e8d7c6b5a4130",
+      name: "OneDrive",
+      source: "run",
+      scope: "user",
+      location: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+      command: "\"C:\\Users\\Alex\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background",
+      exePath: "C:\\Users\\Alex\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe",
+      targetPath: null,
+      state: "disabled",
+      canToggle: true,
+      toggleBlockedReason: null,
+      signature: { status: "signed", publisher: "Microsoft Corporation", catalogSigned: false, microsoftRooted: true },
+      score: 0,
+      risk: "low",
+      reasons: [],
+      isWindowsComponent: false,
+      isNew: false,
+      changed: true,
+      firstSeen: BASE_TIME - 200 * 86400,
+      note: "Turning this off stops OneDrive syncing at sign-in.",
+      dependents: [],
+      fileMissing: false,
+    },
+    {
+      id: "5566aabbccdd7788",
+      name: "UpdaterHelper",
+      source: "scheduledTask",
+      scope: "machine",
+      location: "\\Vendor\\UpdaterHelper",
+      command: "C:\\ProgramData\\Vendor\\helper.exe --check",
+      exePath: "C:\\ProgramData\\Vendor\\helper.exe",
+      targetPath: null,
+      state: "enabled",
+      canToggle: ELEVATED,
+      toggleBlockedReason: ELEVATED ? null : "Needs administrator",
+      signature: { status: "unsigned", publisher: null, catalogSigned: false, microsoftRooted: false },
+      score: 62,
+      risk: "high",
+      reasons: [{ code: "unsigned", text: "The file is not signed.", weight: 40 }],
+      isWindowsComponent: false,
+      isNew: true,
+      changed: false,
+      firstSeen: BASE_TIME - 3600,
+      note: null,
+      dependents: [],
+      fileMissing: false,
+    },
+  ],
+  scannedAt: BASE_TIME,
+  isBaseline: false,
+  removedSinceLast: 0,
+  elevated: ELEVATED,
+  warnings: [],
+};
+
+const USB_TOPOLOGY: UsbTopology = {
+  controllers: [
+    {
+      id: "PCI\\VEN_1022&DEV_43F7\\4&1",
+      name: "AMD USB 3.10 eXtensible Host Controller",
+      location: "PCI bus 4, device 0, function 0",
+      rootHubId: "hub-root-0",
+      error: null,
+      attachment: "chipset",
+      attachmentNote: "AMD 600 Series chipset",
+      pciId: "1022:43F7",
+    },
+    {
+      id: "PCI\\VEN_1022&DEV_15B6\\4&2",
+      name: "AMD USB 3.10 eXtensible Host Controller (CPU)",
+      location: "PCI bus 12, device 0, function 3",
+      rootHubId: "hub-root-1",
+      error: null,
+      attachment: "cpu",
+      attachmentNote: null,
+      pciId: "1022:15B6",
+    },
+  ],
+  hubs: [
+    {
+      id: "hub-root-0",
+      controllerId: "PCI\\VEN_1022&DEV_43F7\\4&1",
+      isRoot: true,
+      ports: [
+        {
+          number: 1,
+          connectorId: "c1",
+          status: "connected",
+          supportsUsb2: true,
+          supportsUsb3: true,
+          userConnectable: true,
+          typeC: false,
+          debugCapable: false,
+          companion: null,
+          device: {
+            name: "USB Gaming Mouse",
+            manufacturer: "Example Peripherals",
+            vendorId: 0x1234,
+            productId: 0x5678,
+            speed: "full",
+            isHub: false,
+            hubId: null,
+            instanceId: "USB\\VID_1234&PID_5678\\6&1",
+            service: "HidUsb",
+            problemCode: null,
+            powerState: "d0",
+            functions: ["HID-compliant mouse"],
+          },
+        },
+        {
+          number: 2,
+          connectorId: "c2",
+          status: "noDevice",
+          supportsUsb2: true,
+          supportsUsb3: true,
+          userConnectable: true,
+          typeC: true,
+          debugCapable: false,
+          companion: null,
+          device: null,
+        },
+      ],
+    },
+    {
+      id: "hub-root-1",
+      controllerId: "PCI\\VEN_1022&DEV_15B6\\4&2",
+      isRoot: true,
+      ports: [
+        {
+          number: 1,
+          connectorId: "c3",
+          status: "connected",
+          supportsUsb2: true,
+          supportsUsb3: true,
+          userConnectable: true,
+          typeC: false,
+          debugCapable: false,
+          companion: null,
+          device: {
+            name: "USB Mechanical Keyboard",
+            manufacturer: "Example Peripherals",
+            vendorId: 0x4321,
+            productId: 0x8765,
+            speed: "high",
+            isHub: false,
+            hubId: null,
+            instanceId: "USB\\VID_4321&PID_8765\\6&2",
+            service: "HidUsb",
+            problemCode: null,
+            powerState: "d0",
+            functions: ["HID Keyboard Device"],
+          },
+        },
+      ],
+    },
+  ],
+  warnings: [],
+};
+
+// ---------------------------------------------------------------------------------------------
 // IPC mock
 // ---------------------------------------------------------------------------------------------
 
@@ -599,6 +824,9 @@ const HANDLERS: Record<string, Handler> = {
   ethernet_settings: () => ({ adapters: [] }),
   usb_watch_active: () => true,
   list_services: (): ServicesList => ({ services: SERVICES, elevated: ELEVATED }),
+  get_setup_overview: () => SETUP_OVERVIEW,
+  scan_startup: () => STARTUP_SCAN,
+  usb_topology: () => USB_TOPOLOGY,
   control_service: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
   set_service_start_type: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
   // Event plugin.
@@ -799,6 +1027,12 @@ function audit(): Offender[] {
   return out;
 }
 
+/** The shell is exactly one window tall, so the document itself must never scroll (1 px tolerance). */
+function docScroll(): boolean {
+  const d = document.documentElement;
+  return d.scrollHeight > d.clientHeight + 1 || d.scrollWidth > d.clientWidth + 1;
+}
+
 async function drive(): Promise<void> {
   const root = document.documentElement;
   root.dataset.shotsScheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -810,9 +1044,11 @@ async function drive(): Promise<void> {
     await frame();
     await frame();
     root.dataset.hscroll = JSON.stringify(audit());
+    root.dataset.docscroll = docScroll() ? "1" : "0";
   } catch (e) {
     root.dataset.shotsError = e instanceof Error ? e.message : String(e);
     root.dataset.hscroll = JSON.stringify(audit());
+    root.dataset.docscroll = docScroll() ? "1" : "0";
   }
   root.dataset.shotsReady = "1";
 }

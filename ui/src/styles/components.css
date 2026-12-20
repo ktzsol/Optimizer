@@ -168,7 +168,7 @@
   padding: 0;
   border: 0;
   border-radius: var(--r-pill);
-  background: var(--border);
+  background: color-mix(in srgb, var(--muted) 45%, var(--surface));
   cursor: pointer;
   transition: background-color 0.12s;
 }
@@ -181,7 +181,7 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--switch-knob);
   transition: transform 0.12s;
 }
 
@@ -335,9 +335,11 @@ input[type="radio"] {
   gap: var(--sp-4);
 }
 
+/* Always its own row; the text is capped at 80ch through padding, because a max-width would shrink the flex-basis and let the
+   intro share the title row. */
 .page-intro {
   flex: 0 0 100%;
-  max-width: 80ch;
+  padding-right: max(0px, calc(100% - 80ch));
   color: var(--muted);
 }
 
@@ -418,6 +420,43 @@ input[type="radio"] {
 
 .card-action {
   margin-left: auto;
+}
+
+/* A card title that opens a page: quiet until hovered or focused. */
+.card-link {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.card-link:hover {
+  color: var(--accent);
+}
+
+.card-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
+.card-link-chevron {
+  margin-left: var(--sp-3);
+  color: var(--muted);
+}
+
+.card-link:hover .card-link-chevron {
+  color: var(--accent);
+}
+
+/* Muted first line of a card. */
+.muted.card-desc {
+  margin: 0;
 }
 
 .card-body {
@@ -697,12 +736,40 @@ tr.group-row td {
   background: color-mix(in srgb, var(--muted) 15%, var(--surface));
 }
 
+.dot,
 .pill-dot {
+  display: inline-block;
   flex: none;
+  border-radius: 50%;
+}
+
+.pill-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: currentColor;
+}
+
+/* A standalone status dot, e.g. before a label in a table cell. */
+.dot {
+  width: 8px;
+  height: 8px;
+  background: var(--muted);
+}
+
+.dot.good {
+  background: var(--low);
+}
+
+.dot.warn {
+  background: var(--medium);
+}
+
+.dot.bad {
+  background: var(--high);
+}
+
+.dot.neutral {
+  background: var(--muted);
 }
 
 .pill.good {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type ServiceInfo, type ServicesList } from "../bindings";
 import ContextMenu, { type MenuItem } from "../components/ContextMenu";
+import { Button, Chip, Notice, PageHeader, SearchField, SelectMenu, SortHeader, TableScroll, Toolbar, useContextMenu } from "../components/ui";
 import { describeError } from "../lib/errors";
 import {
   START_TYPE_CHOICES,
@@ -19,8 +20,6 @@ import { useLatestRequest } from "../lib/useLatestRequest";
 import { usePoll } from "../lib/usePoll";
 
 const POLL_MS = 3000;
-
-type OpenMenu = { name: string; x: number; y: number };
 
 const COLUMNS: { key: SortKey; label: string; cell: string; num?: boolean }[] = [
   { key: "display", label: "Service", cell: "svc-c-display" },
@@ -41,7 +40,8 @@ export default function Services() {
   const [descending, setDescending] = useState(false);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set<string>());
   const busyRef = useRef<Set<string>>(new Set());
-  const [menu, setMenu] = useState<OpenMenu | null>(null);
+  const menu = useContextMenu<string>();
+  const { target: menuTarget, close: closeMenu } = menu;
   const [adminBusy, setAdminBusy] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
   const begin = useLatestRequest();
@@ -119,11 +119,11 @@ export default function Services() {
     }
   }
 
-  const menuRow = menu && services ? services.find((s) => s.name === menu.name) : undefined;
+  const menuRow = menuTarget && services ? services.find((s) => s.name === menuTarget.value) : undefined;
   // The row can vanish between polls (the service was removed): close its menu with it.
   useEffect(() => {
-    if (menu && services && !menuRow) setMenu(null);
-  }, [menu, services, menuRow]);
+    if (menuTarget && services && !menuRow) closeMenu();
+  }, [menuTarget, services, menuRow, closeMenu]);
 
   function menuItems(row: ServiceInfo): MenuItem[] {
     const state = menuState(row, elevated, busy.has(row.name));
@@ -150,72 +150,61 @@ export default function Services() {
     return items;
   }
 
-  function header({ key, label, cell, num }: (typeof COLUMNS)[number]) {
-    const active = key === sortKey;
-    return (
-      <th key={key} className={`${cell}${num ? " num" : ""}`} aria-sort={active ? (descending ? "descending" : "ascending") : "none"}>
-        <button type="button" className="th-button" onClick={() => sortBy(key)}>
-          {label}
-          {active ? (descending ? " ▼" : " ▲") : ""}
-        </button>
-      </th>
-    );
-  }
+  const dotTone = { running: "good", pending: "warn", stopped: "neutral" } as const;
 
   return (
-    <section>
-      <h1>Services</h1>
-      <p className="muted">Every Windows service: start, stop or change how it starts.</p>
-      <p className="muted">Starting, stopping and changing services requires administrator rights.</p>
+    <section className="page page-fill services">
+      <PageHeader title="Services">
+        Every Windows service: start, stop or change how it starts. Starting, stopping and changing services requires administrator rights.
+      </PageHeader>
 
       {list?.elevated === false && (
-        <p className="notice">
+        <Notice>
           Not running as administrator: you can review every service, but can&rsquo;t start, stop or change them.{" "}
-          <button type="button" className="button" disabled={adminBusy} onClick={restartAdmin}>
+          <Button disabled={adminBusy} onClick={restartAdmin}>
             {adminBusy ? "Waiting..." : "Restart as administrator"}
-          </button>
+          </Button>
           {adminError && (
             <span role="alert" className="result bad">
               {" "}
               {adminError}
             </span>
           )}
-        </p>
+        </Notice>
       )}
       {loadError && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {loadError}
-        </p>
+        </Notice>
       )}
       {actionError && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {actionError}{" "}
-          <button type="button" className="button small" onClick={() => setActionError(null)}>
+          <Button size="small" onClick={() => setActionError(null)}>
             Dismiss
-          </button>
-        </p>
+          </Button>
+        </Notice>
       )}
 
-      <div className="toolbar">
-        <input
-          type="search"
-          placeholder="Search name, description or PID"
-          value={query}
-          onChange={(e) => setQuery(e.currentTarget.value)}
-          aria-label="Search services"
+      <Toolbar>
+        <SearchField placeholder="Search name, description or PID" aria-label="Search services" value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
+        <SelectMenu
+          aria-label="Status"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { value: "all", label: "All statuses" },
+            { value: "running", label: "Running" },
+            { value: "stopped", label: "Stopped" },
+          ]}
         />
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.currentTarget.value as StatusFilter)} aria-label="Status">
-          <option value="all">All statuses</option>
-          <option value="running">Running</option>
-          <option value="stopped">Stopped</option>
-        </select>
-      </div>
+      </Toolbar>
 
       {services === null ? (
         !loadError && <p className="muted">Loading services…</p>
       ) : (
         <>
-          <div className="svc-wrap">
+          <TableScroll className="svc-scroll">
             <table className="svc-table">
               <colgroup>
                 {COLUMNS.map((c) => (
@@ -223,42 +212,29 @@ export default function Services() {
                 ))}
               </colgroup>
               <thead>
-                <tr>{COLUMNS.map(header)}</tr>
+                <tr>
+                  {COLUMNS.map((c) => (
+                    <SortHeader
+                      key={c.key}
+                      className={`${c.cell}${c.num ? " num" : ""}`}
+                      label={c.label}
+                      sortKey={c.key}
+                      activeKey={sortKey}
+                      descending={descending}
+                      onSort={sortBy}
+                    />
+                  ))}
+                </tr>
               </thead>
               <tbody>
                 {visible.map((s) => {
                   const tone = statusTone(s.status);
                   return (
-                    <tr
-                      key={s.name}
-                      tabIndex={0}
-                      className={`svc-row${menu?.name === s.name ? " open" : ""}`}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        if (e.button === 2) {
-                          setMenu({ name: s.name, x: e.clientX, y: e.clientY });
-                        } else {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          setMenu({ name: s.name, x: r.left, y: r.bottom });
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
-                          e.preventDefault();
-                          const r = e.currentTarget.getBoundingClientRect();
-                          setMenu({ name: s.name, x: r.left, y: r.bottom });
-                        }
-                      }}
-                    >
+                    <tr key={s.name} tabIndex={0} className={`svc-row${menuTarget?.value === s.name ? " open" : ""}`} {...menu.bind(s.name)}>
                       <td className="svc-c-display" title={s.displayName}>
                         <div className="svc-cell-flex">
                           <span className="svc-name-text">{s.displayName}</span>
-                          {s.managedBy && (
-                            <span className="chip" title={`Managed by the tweak “${s.managedBy}”`}>
-                              tweak
-                            </span>
-                          )}
+                          {s.managedBy && <Chip title={`Managed by the tweak “${s.managedBy}”`}>tweak</Chip>}
                         </div>
                       </td>
                       <td className="svc-c-name muted-inline" title={s.name}>
@@ -266,7 +242,7 @@ export default function Services() {
                       </td>
                       <td className="svc-c-pid num">{s.pid ?? ""}</td>
                       <td className="svc-c-status">
-                        <span className={`svc-dot ${tone}`} aria-hidden="true" />
+                        <span className={`dot ${dotTone[tone]}`} aria-hidden="true" />
                         {statusLabel(s.status)}
                         {busy.has(s.name) && <span className="muted-inline"> Working…</span>}
                       </td>
@@ -280,12 +256,21 @@ export default function Services() {
               </tbody>
             </table>
             {visible.length === 0 && <p className="muted pad">No services match.</p>}
-          </div>
+          </TableScroll>
           <p className="muted svc-footer">{summaryText(services, visible.length, filtering)}</p>
         </>
       )}
 
-      {menu && menuRow && <ContextMenu key={`${menu.name}:${menu.x}:${menu.y}`} x={menu.x} y={menu.y} items={menuItems(menuRow)} onClose={() => setMenu(null)} label={`${menuRow.displayName} actions`} />}
+      {menuTarget && menuRow && (
+        <ContextMenu
+          key={`${menuTarget.value}:${menuTarget.x}:${menuTarget.y}`}
+          x={menuTarget.x}
+          y={menuTarget.y}
+          items={menuItems(menuRow)}
+          onClose={closeMenu}
+          label={`${menuRow.displayName} actions`}
+        />
+      )}
     </section>
   );
 }

@@ -21,6 +21,7 @@
   --pressed: color-mix(in srgb, var(--text) 11%, var(--surface));
   --selected: color-mix(in srgb, var(--accent) 14%, var(--surface));
   --accent-contrast: #ffffff;
+  --switch-knob: #ffffff; /* same in both schemes: it must stay visible on the off track */
 
   --font: system-ui, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, Consolas, monospace;

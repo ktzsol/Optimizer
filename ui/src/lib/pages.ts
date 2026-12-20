@@ -31,7 +31,7 @@ export const GROUPS: { id: PageGroup; title: string }[] = [
   { id: "app", title: "App" },
 ];
 
-// Order rule: most used / least technical first, most technical last; Settings always last. Overview pins some tiles first (dashboardModel.homeLayout); the rest follow this order.
+// Order rule: most used / least technical first, most technical last; Settings always last. Overview shows its summary cards in dashboardModel.OVERVIEW_CARDS order.
 export const PAGES: PageMeta[] = [
   { id: "setup", group: "everyday", label: "Setup", description: "Checklist for a fresh Windows install." },
   { id: "updates", group: "everyday", label: "Updates", description: "Check Windows Update and driver updates." },
@@ -64,8 +64,8 @@ export const TABS: TabItem[] = [
   ...PAGES.map((m): TabItem => ({ id: m.id, label: m.label, description: m.description, group: m.group })),
 ];
 
-/** Pages whose root fills the content height and scrolls inside itself. Empty for now. */
-export const FILL_PAGES: ReadonlySet<Page> = new Set<Page>();
+/** Pages whose root fills the content height and scrolls inside itself. */
+export const FILL_PAGES: ReadonlySet<Page> = new Set<Page>(["services"]);
 
 export function isFillPage(p: Page): boolean {
   return FILL_PAGES.has(p);
