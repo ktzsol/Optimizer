@@ -3,6 +3,7 @@ import type { SystemSpecs } from "../../bindings";
 import { Card, KeyValue } from "../../components/ui";
 import { kvRows } from "../../lib/hardwareModel";
 import { boardRows, osRows, type Row } from "../../lib/specsText";
+import { HwView } from "./HwParts";
 
 function pick(rows: Row[], labels: string[]): Row[] {
   return rows.filter(([label]) => labels.includes(label));
@@ -20,11 +21,15 @@ export default function BoardView({ specs }: { specs: SystemSpecs | null }): JSX
   const board = specs === null ? [] : boardRows(specs);
   const os = specs === null ? [] : osRows(specs);
   return (
-    <>
-      <Section title="System" specs={specs} rows={pick(board, ["System manufacturer", "System product"])} />
-      <Section title="Motherboard" specs={specs} rows={pick(board, ["Board manufacturer", "Board product", "Board version"])} />
-      <Section title="Firmware" specs={specs} rows={pick(board, ["BIOS vendor", "BIOS version", "BIOS date", "SMBIOS version"])} />
-      <Section title="Windows" specs={specs} rows={os} />
-    </>
+    <HwView
+      info={
+        <>
+          <Section title="System" specs={specs} rows={pick(board, ["System manufacturer", "System product"])} />
+          <Section title="Motherboard" specs={specs} rows={pick(board, ["Board manufacturer", "Board product", "Board version"])} />
+          <Section title="Firmware" specs={specs} rows={pick(board, ["BIOS vendor", "BIOS version", "BIOS date", "SMBIOS version"])} />
+          <Section title="Windows" specs={specs} rows={os} />
+        </>
+      }
+    />
   );
 }

@@ -1,10 +1,12 @@
 import type { JSX } from "react";
-import type { SystemLoad, SystemSpecs } from "../../bindings";
-import { Card, KeyValue, LineChart } from "../../components/ui";
+import type { GpuSensors, SystemLoad, SystemSpecs } from "../../bindings";
+import { Card, KeyValue, LineChart, Notice } from "../../components/ui";
 import { formatGhz, formatMhz, formatTempC, formatUsedOf, formatWatts, usageText } from "../../lib/dashboardModel";
 import { kvRows, type LoadSeries } from "../../lib/hardwareModel";
 import { niceMax } from "../../lib/history";
+import { gpuIdentityRows, gpuSensorReadings, type LiveRead } from "../../lib/hwDetailsModel";
 import { gpuRows } from "../../lib/specsText";
+import { HwView, Readings, readStatus } from "./HwParts";
 
 const GB = 1024 ** 3;
 const percent = (v: number) => `${Math.round(v)}%`;
@@ -15,13 +17,43 @@ type Props = {
   specs: SystemSpecs | null;
   load: SystemLoad | null;
   series: LoadSeries;
+  /** The on-demand graphics card sensors (one entry per card). */
+  details: LiveRead<GpuSensors[]>;
 };
 
-export default function GpuView({ specs, load, series }: Props): JSX.Element {
+/** One "Sensors" card per graphics card (the card's name is added when there are several). */
+function SensorCards({ details }: { details: LiveRead<GpuSensors[]> }) {
+  const status = readStatus(details);
+  if (details.error !== null || details.data === null || details.data.length === 0) {
+    return (
+      <Card title="Sensors" status={status} headingLevel={3} data-card="gpu-sensors">
+        {details.error !== null ? (
+          <Notice tone="error" role="alert">
+            {details.error}
+          </Notice>
+        ) : details.data === null ? null : (
+          <p className="muted">No graphics card sensors found.</p>
+        )}
+      </Card>
+    );
+  }
+  const several = details.data.length > 1;
+  return (
+    <>
+      {details.data.map((g, i) => (
+        <Card key={i} title={several ? `Sensors: ${g.name ?? `Graphics card ${i + 1}`}` : "Sensors"} status={status} headingLevel={3} data-card="gpu-sensors">
+          <Readings items={gpuSensorReadings(g)} />
+        </Card>
+      ))}
+    </>
+  );
+}
+
+export default function GpuView({ specs, load, series, details }: Props): JSX.Element {
   const warn = load !== null && load.gpuPercent !== null && Math.round(load.gpuPercent) >= 90;
   const dash = (f: (l: SystemLoad) => string) => (load === null ? "…" : f(load));
   const now = [
-    { label: "Usage", value: <span className={warn ? "hw-warn" : undefined}>{dash((l) => (l.gpuSupported ? usageText(l.gpuPercent) : "—"))}</span> },
+    { label: "Usage", value: dash((l) => (l.gpuSupported ? usageText(l.gpuPercent) : "—")), warn },
     { label: "Clock", value: dash((l) => formatGhz(l.gpuMhz)) },
     { label: "Temperature", value: dash((l) => formatTempC(l.gpuTempC)) },
     { label: "VRAM", value: dash((l) => formatUsedOf(l.gpuVramUsedBytes, l.gpuVramTotalBytes)) },
@@ -41,23 +73,22 @@ export default function GpuView({ specs, load, series }: Props): JSX.Element {
     ) : (
       specs.gpus.map((g, i) => (
         <Card key={i} title={specs.gpus.length > 1 ? `Graphics card ${i + 1}` : "Graphics card"} headingLevel={3}>
-          <KeyValue rows={kvRows(gpuRows(g))} />
+          <KeyValue rows={[...kvRows(gpuRows(g)), ...gpuIdentityRows(g.name, details.data)]} />
         </Card>
       ))
     );
   return (
-    <>
-      {cards}
-      <Card title="Now" headingLevel={3}>
-        <KeyValue rows={now} />
-      </Card>
-      <Card title="Last 60 seconds" headingLevel={3} className="hw-wide">
-        <div className="hw-charts">
+    <HwView
+      now={<Readings items={now} />}
+      charts={
+        <>
           <LineChart label="GPU usage" series={series.gpu} max={100} format={percent} empty="—" />
           <LineChart label="GPU temperature" series={series.gpuTemp} max={niceMax(series.gpuTemp, 100)} format={celsius} empty="—" />
           <LineChart label="VRAM used" series={series.gpuVram} max={vramMax} format={gigabytes} empty="—" />
-        </div>
-      </Card>
-    </>
+        </>
+      }
+      sensors={<SensorCards details={details} />}
+      info={cards}
+    />
   );
 }

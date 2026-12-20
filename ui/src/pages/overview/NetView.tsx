@@ -3,7 +3,8 @@ import type { NetAdapter } from "../../bindings";
 import { Card, KeyValue, LineChart } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { rateChartMax, type NetSeries } from "../../lib/hardwareModel";
-import { formatBitRate, kindLabel, linkSpeedText, ratesText, wifiNoteText, type NetRates } from "../../lib/networkModel";
+import { formatBitRate, kindLabel, linkSpeedText, wifiNoteText, type NetRates } from "../../lib/networkModel";
+import { HwView, Readings } from "./HwParts";
 
 type Row = { label: string; value: ReactNode };
 
@@ -53,7 +54,7 @@ export default function NetView({ adapter: a, rates, series }: Props): JSX.Eleme
     { label: "Type", value: kindLabel(a.kind) },
   ];
   if (a.description) status.push({ label: "Description", value: a.description });
-  if (a.connected) status.push({ label: "Link speed", value: linkSpeedText(a) }, { label: "Live", value: ratesText(rates) });
+  if (a.connected) status.push({ label: "Link speed", value: linkSpeedText(a) });
   if (a.mac) status.push({ label: "MAC", value: a.mac });
   if (a.mtu !== null) status.push({ label: "MTU", value: String(a.mtu) });
 
@@ -66,7 +67,9 @@ export default function NetView({ adapter: a, rates, series }: Props): JSX.Eleme
   addresses.push({ label: "DHCP", value: dhcpText(a) });
   if (a.metric !== null) addresses.push({ label: "Metric", value: String(a.metric) });
 
-  const traffic: Row[] = [
+  const now = [
+    { label: "Download", value: rates === undefined ? "…" : formatBitRate(rates.down) },
+    { label: "Upload", value: rates === undefined ? "…" : formatBitRate(rates.up) },
     { label: "Received", value: formatBytes(a.bytesReceived) },
     { label: "Sent", value: formatBytes(a.bytesSent) },
     { label: "Errors", value: `in ${a.errorsIn} · out ${a.errorsOut}` },
@@ -77,30 +80,32 @@ export default function NetView({ adapter: a, rates, series }: Props): JSX.Eleme
   const down = series?.down ?? [];
   const up = series?.up ?? [];
   return (
-    <>
-      <Card title="Adapter" headingLevel={3}>
-        <KeyValue rows={status} />
-      </Card>
-      <Card title="Addresses" headingLevel={3}>
-        <KeyValue rows={addresses} />
-      </Card>
-      {(wifi.length > 0 || a.wifiNote) && (
-        <Card title="Wi-Fi" headingLevel={3}>
-          <div className="hw-stack">
-            {wifi.length > 0 && <KeyValue rows={wifi} />}
-            {a.wifiNote && <p className="muted">{wifiNoteText(a.wifiNote)}</p>}
-          </div>
-        </Card>
-      )}
-      <Card title="Traffic" headingLevel={3}>
-        <KeyValue rows={traffic} />
-      </Card>
-      <Card title="Last 60 seconds" headingLevel={3} className="hw-wide">
-        <div className="hw-charts">
+    <HwView
+      now={<Readings items={now} />}
+      charts={
+        <>
           <LineChart label="Download" series={down} max={rateChartMax(down)} format={formatBitRate} empty="—" />
           <LineChart label="Upload" series={up} max={rateChartMax(up)} format={formatBitRate} empty="—" />
-        </div>
-      </Card>
-    </>
+        </>
+      }
+      info={
+        <>
+          <Card title="Adapter" headingLevel={3}>
+            <KeyValue rows={status} />
+          </Card>
+          <Card title="Addresses" headingLevel={3}>
+            <KeyValue rows={addresses} />
+          </Card>
+          {(wifi.length > 0 || a.wifiNote) && (
+            <Card title="Wi-Fi" headingLevel={3}>
+              <div className="hw-stack">
+                {wifi.length > 0 && <KeyValue rows={wifi} />}
+                {a.wifiNote && <p className="muted">{wifiNoteText(a.wifiNote)}</p>}
+              </div>
+            </Card>
+          )}
+        </>
+      }
+    />
   );
 }

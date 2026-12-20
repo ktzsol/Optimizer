@@ -6,6 +6,9 @@
 //   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1  &mcp=on|off (default on: MCP server running)
 //   &fail=<command>,<command>...  those commands reject with "Simulated failure"
 //   &gpu=none  no GPU reading at all (every live GPU value is null, gpuSupported false)
+//   &sensors=<SensorAccess>  forces the processor and memory sensor status of cpu_details / memory_details
+//              (ok | notElevated | pawnIoMissing | unsupported | busy | failed); every reading that needs it is null then,
+//              as for elevated=0 (which implies notElevated when sensors is not given)
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
 // Steps: nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
@@ -16,23 +19,28 @@ import type {
   AppSettings,
   CleanupCategoryInfo,
   CleanupProgress,
+  CpuDetails,
   CpuTopology,
   DefragStatus,
   DeviceDriver,
   DiskDetail,
+  DiskInfo,
   DramTimings,
   DriveInfo,
+  GpuSensors,
   HardwareInventory,
   InterruptInventory,
   JournalEntry,
   McpActivityEntry,
   McpStatus,
+  MemoryDetails,
   NetAdapter,
   NetworkStatus,
   PingResponse,
   ProcessInfo,
   SecurityGuideEntry,
   SecurityStatus,
+  SensorAccess,
   ServiceInfo,
   ServiceStartType,
   ServiceStatus,
@@ -59,6 +67,10 @@ const ELEVATED = params.get("elevated") !== "0";
 const MCP = params.get("mcp") !== "off";
 const FAIL = new Set((params.get("fail") ?? "").split(",").map((c) => c.trim()).filter(Boolean));
 const NO_GPU = params.get("gpu") === "none";
+const SENSORS_PARAM = params.get("sensors");
+const SENSOR_STATUSES: SensorAccess[] = ["ok", "notElevated", "pawnIoMissing", "unsupported", "busy", "failed"];
+/** Status of the processor and memory sensors: forced by &sensors=, else by the elevation. */
+const SENSOR_STATUS: SensorAccess = SENSOR_STATUSES.find((x) => x === SENSORS_PARAM) ?? (ELEVATED ? "ok" : "notElevated");
 const FAST = Math.max(1, Number(params.get("fast")) || 1);
 
 // Timer acceleration lives here only: the real timers are kept for the harness's own waits, the app gets faster long timers.
@@ -350,6 +362,140 @@ function buildDiskDetails(): DiskDetail[] {
     nvme(0, 4, 5230),
     nvme(1, 11, 1844),
     { disk: SPECS.disks[2], dram: null, dramNeedsAdmin: false, health: null, healthStatus: "notReported" },
+  ];
+}
+
+/** `disk_info`: disk 0 NVMe with the full log, disk 1 NVMe with gaps, disk 2 a SATA HDD with a SMART table. */
+function buildDiskInfos(): DiskInfo[] {
+  const d = SPECS.disks;
+  const base = (i: number) => ({ diskNumber: i, model: d[i].model, sizeBytes: d[i].sizeBytes, firmware: d[i].firmware, interface: d[i].busType });
+  const attr = (id: number, name: string | null, current: number, worst: number, threshold: number | null, raw: number, preFail = false) => ({
+    id, name, preFail, flags: preFail ? 0x0b : 0x32, current, worst, threshold, raw,
+  });
+  return [
+    {
+      ...base(0),
+      pcieGen: 4, pcieWidth: 4, pcieGenMax: 4, pcieWidthMax: 4,
+      sataGbps: null, sataGbpsMax: null,
+      logicalSectorBytes: 512, physicalSectorBytes: 4096,
+      trimEnabled: true, writeCacheEnabled: true,
+      volumes: [{ mountPoints: ["C:\\"], label: "Windows", fileSystem: "NTFS", sizeBytes: 930 * GB }],
+      tempWarningC: 82, tempCriticalC: 85,
+      nvmeLog: {
+        criticalWarning: 0, compositeTempC: 38, availableSparePct: 100, spareThresholdPct: 10, percentageUsed: 4,
+        dataUnitsRead: Math.round((41 * 1024 * GB) / 512000), dataUnitsWritten: Math.round((29 * 1024 * GB) / 512000),
+        hostReadCommands: 1_284_551_903, hostWriteCommands: 702_118_447, controllerBusyMinutes: 3_912,
+        powerCycles: 612, powerOnHours: 5230, unsafeShutdowns: 14, mediaErrors: 0, errorLogEntries: 0,
+        warningTempMinutes: 0, criticalTempMinutes: 0,
+        tempSensors: [{ index: 1, tempC: 38 }, { index: 2, tempC: 44 }],
+        thermalTransitions1: 0, thermalTransitions2: 0, thermalTime1S: 0, thermalTime2S: 0,
+      },
+      smartStatus: "notApplicable", smartAttributes: [],
+    },
+    {
+      ...base(1),
+      pcieGen: 3, pcieWidth: 4, pcieGenMax: null, pcieWidthMax: null,
+      sataGbps: null, sataGbpsMax: null,
+      logicalSectorBytes: 512, physicalSectorBytes: null,
+      trimEnabled: true, writeCacheEnabled: null,
+      volumes: [{ mountPoints: [], label: "Games", fileSystem: "NTFS", sizeBytes: 1862 * GB }],
+      tempWarningC: null, tempCriticalC: null,
+      nvmeLog: ELEVATED
+        ? {
+            criticalWarning: 0, compositeTempC: 44, availableSparePct: 100, spareThresholdPct: 5, percentageUsed: 11,
+            dataUnitsRead: Math.round((41 * 1024 * GB) / 512000), dataUnitsWritten: Math.round((29 * 1024 * GB) / 512000),
+            hostReadCommands: 402_118_003, hostWriteCommands: 188_220_914, controllerBusyMinutes: 1_240,
+            powerCycles: 231, powerOnHours: 1844, unsafeShutdowns: 14, mediaErrors: 0, errorLogEntries: 2,
+            warningTempMinutes: 0, criticalTempMinutes: 0, tempSensors: [],
+            thermalTransitions1: 0, thermalTransitions2: 0, thermalTime1S: 0, thermalTime2S: 0,
+          }
+        : null,
+      smartStatus: ELEVATED ? "notApplicable" : "needsAdmin", smartAttributes: [],
+    },
+    {
+      ...base(2),
+      pcieGen: null, pcieWidth: null, pcieGenMax: null, pcieWidthMax: null,
+      sataGbps: 6, sataGbpsMax: 6,
+      logicalSectorBytes: 512, physicalSectorBytes: 4096,
+      trimEnabled: false, writeCacheEnabled: true,
+      volumes: [{ mountPoints: ["E:\\"], label: "Backup", fileSystem: "NTFS", sizeBytes: 3726 * GB }],
+      tempWarningC: null, tempCriticalC: null,
+      nvmeLog: null,
+      smartStatus: ELEVATED ? "ok" : "needsAdmin",
+      smartAttributes: ELEVATED
+        ? [
+            attr(1, "Read error rate", 200, 200, 51, 0, true),
+            attr(3, "Spin-up time", 177, 175, 21, 6_141, true),
+            attr(4, "Start/stop count", 98, 98, 0, 2_291),
+            attr(5, "Reallocated sectors count", 36, 36, 36, 1_432, true),
+            attr(7, "Seek error rate", 100, 253, 0, 0),
+            attr(9, "Power-on hours", 74, 74, 0, 19_260),
+            attr(12, "Power cycle count", 99, 99, 0, 1_880),
+            attr(194, "Temperature", 112, 98, null, 38),
+            attr(197, "Current pending sector count", 200, 200, 0, 0),
+            attr(240, null, 100, 253, 0, 1_093),
+          ]
+        : [],
+    },
+  ];
+}
+
+/** `cpu_details`: 8 cores, one CCD, AMD internal sensors; without the elevated readings only clock and activity remain. */
+function buildCpuDetails(): CpuDetails {
+  const full = SENSOR_STATUS === "ok";
+  const nullIf = <T,>(v: T): T | null => (full ? v : null);
+  return {
+    microcodeRevision: 0x0a601209,
+    sensorStatus: SENSOR_STATUS,
+    cores: Array.from({ length: 8 }, (_, i) => ({
+      core: i,
+      logicalCpus: [2 * i, 2 * i + 1],
+      clockMhz: 4200 + ((i * 37) % 5) * 90,
+      effectiveClockMhz: nullIf(3900 + ((i * 53) % 7) * 80),
+      activePct: Math.round((i < 4 ? 52 : 24) + (i % 3) * 7),
+      tempC: nullIf(54 + ((i * 5) % 9)),
+      powerW: nullIf(Math.round((3.2 + (i % 4) * 1.1) * 10) / 10),
+      voltageV: nullIf(1.05 + (i % 3) * 0.045),
+    })),
+    ccdTemps: full ? [{ ccd: 0, tempC: 57.5 }] : [],
+    pmTableVersion: 0x540004,
+    smu: full
+      ? {
+          pptLimitW: 142, pptW: 71.3, tdcLimitA: 120, tdcA: 38.2, edcLimitA: 180, edcA: 61.7, thmLimitC: 89, thmC: 58.4,
+          socPowerW: 12.6, vddVidV: 1.152, vddcrVddV: 1.128, vddcrSocV: 1.255, vddMiscV: 1.1, cldoVddpV: 0.8,
+          vddgIodV: 0.8, vddgCcdV: null, fclkMhz: 2000, uclkMhz: 3000, mclkMhz: 3000, iodHotspotC: 51, ccdL3TempsC: [54.2],
+        }
+      : null,
+    intelLimits: null,
+  };
+}
+
+/** `memory_details`: four populated slots as in the specs, two module temperature sensors when they can be read. */
+function buildMemoryDetails(): MemoryDetails {
+  return {
+    slots: SPECS.memory.modules.map((m) => ({
+      locator: m.locator,
+      bankLocator: m.bankLocator,
+      populated: true,
+      sizeBytes: m.sizeBytes,
+      totalWidthBits: 64,
+      dataWidthBits: m.dataWidth,
+    })),
+    sensorStatus: SENSOR_STATUS,
+    moduleTemps: SENSOR_STATUS === "ok" ? [{ smbusAddress: 0x18, tempC: 41.25 }, { smbusAddress: 0x1a, tempC: 43 }] : [],
+  };
+}
+
+/** `gpu_details`: the integrated AMD graphics (everything read, fan stopped) and the NVIDIA card (no hot spot, no voltage). */
+function buildGpuDetails(): GpuSensors[] {
+  if (NO_GPU) return [];
+  const [amd, nvidia] = SPECS.gpus;
+  const ids = (g: (typeof SPECS.gpus)[number]) => ({
+    name: g.name, vendorId: g.vendorId, deviceId: g.deviceId, subsysId: g.subsysId,
+  });
+  return [
+    { ...ids(amd), pciBus: 12, pciDevice: 0, pciFunction: 0, tempC: 48.5, hotspotC: 52, powerW: 12.6, fanRpm: null, fanPct: 0, voltageMv: 1250 },
+    { ...ids(nvidia), pciBus: 1, pciDevice: 0, pciFunction: 0, tempC: 55.4, hotspotC: null, powerW: 148.3, fanRpm: 1320, fanPct: 38, voltageMv: null },
   ];
 }
 
@@ -1211,6 +1357,10 @@ const HANDLERS: Record<string, Handler> = {
   interrupt_history: () => INTERRUPT_HISTORY,
   dram_timings: () => (ELEVATED ? DRAMTIMINGS : DRAMTIMINGS_NOT_ELEVATED),
   disk_health: () => buildDiskDetails(),
+  disk_info: () => buildDiskInfos(),
+  cpu_details: () => buildCpuDetails(),
+  memory_details: () => buildMemoryDetails(),
+  gpu_details: () => buildGpuDetails(),
   defrag_status: () => DEFRAG_IDLE,
   network_status: () => buildNetwork(networkCalls++),
   list_cleanup_categories: () => CLEANUP_CATEGORIES,

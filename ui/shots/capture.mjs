@@ -31,7 +31,7 @@ export const SHOTS = [
   { name: "overview-cpu-scrolled-standard-user", steps: "nav:dashboard;wait:3500;scroll:auto:600", width: 900, height: 560, elevated: 0, fast: 20 },
   { name: "overview-gpu", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"]', width: 1400, height: 900, fast: 20 },
   { name: "overview-gpu", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"]', width: 900, height: 560, fast: 20 },
-  { name: "overview-gpu-none", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];show:.hw-wide', width: 900, height: 560, fast: 20, gpu: "none" },
+  { name: "overview-gpu-none", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];show:[data-card="gpu-sensors"]', width: 900, height: 560, fast: 20, gpu: "none" },
   { name: "overview-memory", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 1400, height: 900, fast: 20 },
   { name: "overview-memory", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 900, height: 560, fast: 20 },
   { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"]', width: 1400, height: 900, fast: 20 },
@@ -41,7 +41,29 @@ export const SHOTS = [
   { name: "overview-memory-modules", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:.hw-table-wrap', width: 640, height: 720, fast: 20 },
   { name: "overview-memory-modules", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:.hw-table-wrap', width: 1100, height: 720, fast: 20 },
   { name: "overview-disk-nohealth", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:2"]', width: 900, height: 560, fast: 20 },
-  { name: "overview-disk-failed", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 900, height: 560, fast: 20, fail: "disk_health" },
+  { name: "overview-disk-failed", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 1400, height: 900, fast: 20, fail: "disk_health,disk_info" },
+  { name: "overview-disk-failed", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 900, height: 560, fast: 20, fail: "disk_health,disk_info" },
+  { name: "overview-cpu-sensors", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-cpu-sensors", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-cpu-cores", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-cores"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-cpu-cores", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-cores"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-cpu-sensors-standard-user", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 900, height: 560, elevated: 0, fast: 20 },
+  { name: "overview-cpu-sensors-nodriver", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 900, height: 560, sensors: "pawnIoMissing", fast: 20 },
+  { name: "overview-gpu-sensors", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];show:[data-card="gpu-sensors"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-gpu-sensors", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];show:[data-card="gpu-sensors"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-memory-temps", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:[data-card="memory-temps"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-memory-temps", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:[data-card="memory-temps"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-memory-slots", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:[data-card="memory-slots"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-memory-slots", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:[data-card="memory-slots"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk-smart", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"];show:[data-card="disk-smart"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-disk-smart", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"];show:[data-card="disk-smart"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk-partial", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-disk-partial", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk-sata", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:2"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-disk-sata", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:2"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk-sata-smart", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:2"];show:[data-card="disk-smart"]', width: 1400, height: 900, fast: 20 },
+  { name: "overview-disk-sata-smart", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:2"];show:[data-card="disk-smart"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk-standard-user", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:1"]', width: 900, height: 560, elevated: 0, fast: 20 },
   { name: "overview-board", steps: 'nav:dashboard;wait:3500;click:[data-hw="board"]', width: 1400, height: 900, fast: 20 },
   { name: "overview-board", steps: 'nav:dashboard;wait:3500;click:[data-hw="board"]', width: 900, height: 560, fast: 20 },
   { name: "overview-standard-user", steps: "nav:dashboard;wait:3500", width: 900, height: 560, elevated: 0, fast: 20 },
@@ -98,9 +120,10 @@ export const SHOTS = [
 ];
 
 export const AUDITS = [
-  ...["cpu", "gpu", "memory", "disk:0", "net:12", "board"].map((tab) => ({
+  ...["cpu", "gpu", "memory", "disk:0", "disk:1", "disk:2", "net:12", "board"].map((tab) => ({
     page: "dashboard",
-    name: `audit-overview-${tab.split(":")[0]}`,
+    // One name per tab: the first drive keeps the plain "disk" name, further drives get their index.
+    name: `audit-overview-${tab.startsWith("disk:") && tab !== "disk:0" ? tab.replace(":", "-") : tab.split(":")[0]}`,
     steps: `nav:dashboard;wait:1500;click:[data-hw="${tab}"]`,
     fast: 20,
     widths: [1400, 1100, 900, 640],
@@ -290,7 +313,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "" }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -310,7 +333,7 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);

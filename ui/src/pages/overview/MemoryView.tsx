@@ -1,14 +1,13 @@
-import { useState, type JSX } from "react";
-import type { DramTimings, SystemLoad, SystemSpecs } from "../../bindings";
+import type { JSX } from "react";
+import type { DramTimings, MemoryDetails, SystemLoad, SystemSpecs } from "../../bindings";
 import { Badge, Button, Card, KeyValue, LineChart, Notice } from "../../components/ui";
 import { formatUsedOf, gdmCmdText, percentOf, timingsText, usageText } from "../../lib/dashboardModel";
 import { chunk, kvRows, moduleTable, type LoadSeries } from "../../lib/hardwareModel";
+import { moduleTempReadings, slotTable, type LiveRead } from "../../lib/hwDetailsModel";
 import { memorySummaryRows, rawRegisterLines, timingRows, timingsHeader, xmpReminder } from "../../lib/specsText";
+import { HwTable, HwView, PawnIoHelp, Readings, SensorNote, readStatus } from "./HwParts";
 
 const percent = (v: number) => `${Math.round(v)}%`;
-
-const PAWNIO_URL = "https://pawnio.eu";
-const PAWNIO_INSTALL = "winget install --id namazso.PawnIO --exact";
 
 function RawRegisters({ lines }: { lines: string[] }) {
   return (
@@ -21,13 +20,6 @@ function RawRegisters({ lines }: { lines: string[] }) {
 
 /** The DRAM timings block with all its states: reading, error, ok, driver missing, not elevated, busy or otherwise unavailable. */
 function Timings({ timings, error, onRetry }: { timings: DramTimings | null; error: string | null; onRetry: () => void }) {
-  const [copied, setCopied] = useState(false);
-  function copyInstall() {
-    navigator.clipboard
-      .writeText(PAWNIO_INSTALL)
-      .then(() => setCopied(true))
-      .catch(() => setCopied(false));
-  }
   let body: JSX.Element;
   const rawLines = timings === null ? [] : rawRegisterLines(timings);
   if (error) {
@@ -64,19 +56,7 @@ function Timings({ timings, error, onRetry }: { timings: DramTimings | null; err
         );
         break;
       case "pawnIoMissing":
-        body = (
-          <>
-            <p className="muted">
-              The installer normally sets up PawnIO; it may be missing if Optimizer was installed offline. Timings need the PawnIO driver (used by ZenTimings, LibreHardwareMonitor). Get it from {PAWNIO_URL} or run:
-            </p>
-            <p>
-              <code>{PAWNIO_INSTALL}</code>{" "}
-              <Button size="small" onClick={copyInstall}>
-                {copied ? "Copied" : "Copy"}
-              </Button>
-            </p>
-          </>
-        );
+        body = <PawnIoHelp />;
         break;
       case "notElevated":
         body = <p className="muted">Run Optimizer as administrator to read timings.</p>;
@@ -112,75 +92,96 @@ type Props = {
   timings: DramTimings | null;
   timingsError: string | null;
   onRetryTimings: () => void;
+  /** The on-demand memory readings (slots, module temperatures). */
+  details: LiveRead<MemoryDetails>;
 };
 
-export default function MemoryView({ specs, load, series, timings, timingsError, onRetryTimings }: Props): JSX.Element {
+function ModuleTemps({ details }: { details: LiveRead<MemoryDetails> }) {
+  const d = details.data;
+  const temps = d === null ? [] : moduleTempReadings(d.moduleTemps);
+  return (
+    <Card title="Module temperatures" status={readStatus(details)} headingLevel={3} data-card="memory-temps">
+      {details.error !== null ? (
+        <Notice tone="error" role="alert">
+          {details.error}
+        </Notice>
+      ) : d === null ? null : (
+        <div className="hw-stack">
+          {temps.length > 0 && (
+            <>
+              <Readings items={temps} />
+              <p className="muted">Sensors are listed by bus address; the slot each one belongs to cannot be read.</p>
+            </>
+          )}
+          <SensorNote status={d.sensorStatus} what="memory" />
+          {temps.length === 0 && d.sensorStatus === "ok" && <p className="muted">No module temperature sensors found.</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Slots({ details }: { details: LiveRead<MemoryDetails> }) {
+  if (details.error !== null) return null;
+  const table = details.data === null ? null : slotTable(details.data.slots);
+  return (
+    <Card title="Slots" headingLevel={3} className="hw-wide" data-card="memory-slots">
+      {table === null ? <p className="muted">…</p> : table.rows.length === 0 ? <p className="muted">Nothing reported.</p> : <HwTable columns={table.columns} rows={table.rows} />}
+    </Card>
+  );
+}
+
+export default function MemoryView({ specs, load, series, timings, timingsError, onRetryTimings, details }: Props): JSX.Element {
   const pct = load === null ? null : percentOf(load.memoryUsedBytes, load.memoryTotalBytes);
   const mem = specs?.memory;
   const speed = mem?.configuredSpeedMts ?? mem?.ratedSpeedMts ?? null;
   const warn = pct !== null && Math.round(pct) >= 90;
   const now = [
     { label: "Used", value: load === null ? "…" : formatUsedOf(load.memoryUsedBytes, load.memoryTotalBytes) },
-    { label: "Usage", value: <span className={warn ? "hw-warn" : undefined}>{load === null ? "…" : usageText(pct)}</span> },
-    { label: "Speed", value: specs === null ? "…" : speed ? `${speed} MT/s` : "—" },
-    { label: "Timings", value: timingsError !== null && timings === null ? "Timings n/a" : timingsText(timings) },
-    { label: "Gear-down", value: gdmCmdText(timings, timingsError !== null) },
+    { label: "Usage", value: load === null ? "…" : usageText(pct), warn },
   ];
   const reminder = specs === null ? null : xmpReminder(specs);
   const table = specs === null ? null : moduleTable(specs.memory.modules);
+  // The summary already has a Speed row when the speed is known; the Timings and Gear-down rows moved here from the Now card.
+  const summary = specs === null ? [] : kvRows(memorySummaryRows(specs));
+  const installed = [
+    ...summary,
+    ...(summary.some((r) => r.label === "Speed") ? [] : [{ label: "Speed", value: specs === null ? "…" : speed ? `${speed} MT/s` : "—" }]),
+    { label: "Timings", value: timingsError !== null && timings === null ? "Timings n/a" : timingsText(timings) },
+    { label: "Gear-down", value: gdmCmdText(timings, timingsError !== null) },
+  ];
   return (
-    <>
-      <Card title="Now" headingLevel={3}>
-        <div className="hw-stack">
-          <KeyValue rows={now} />
-          <LineChart label="Memory usage" series={series.mem} max={100} format={percent} />
-        </div>
-      </Card>
-      <Card title="Installed" headingLevel={3}>
-        {specs === null || reminder === null ? (
-          <p className="muted">…</p>
-        ) : (
-          <div className="hw-stack">
-            <KeyValue rows={kvRows(memorySummaryRows(specs))} />
-            <Notice tone={reminder.likelyOff ? "warning" : "info"} role="note">
-              {reminder.text}
-            </Notice>
-          </div>
-        )}
-      </Card>
-      <Card title="Modules" headingLevel={3} className="hw-wide">
-        {table === null ? (
-          <p className="muted">…</p>
-        ) : table.rows.length === 0 ? (
-          <p className="muted">Nothing reported.</p>
-        ) : (
-          <div className="hw-table-wrap">
-            <table className="hw-table">
-              <thead>
-                <tr>
-                  {table.columns.map((c) => (
-                    <th key={c} scope="col">
-                      {c}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {table.rows.map((row, r) => (
-                  <tr key={r}>
-                    {row.map((v, c) => (
-                      <td key={c} data-label={table.columns[c]}>
-                        {v}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-      <Timings timings={timings} error={timingsError} onRetry={onRetryTimings} />
-    </>
+    <HwView
+      now={<Readings items={now} />}
+      charts={<LineChart label="Memory usage" series={series.mem} max={100} format={percent} />}
+      sensors={<ModuleTemps details={details} />}
+      info={
+        <>
+          <Card title="Installed" headingLevel={3}>
+            {specs === null || reminder === null ? (
+              <p className="muted">…</p>
+            ) : (
+              <div className="hw-stack">
+                <KeyValue rows={installed} />
+                <Notice tone={reminder.likelyOff ? "warning" : "info"} role="note">
+                  {reminder.text}
+                </Notice>
+              </div>
+            )}
+          </Card>
+          <Card title="Modules" headingLevel={3} className="hw-wide">
+            {table === null ? (
+              <p className="muted">…</p>
+            ) : table.rows.length === 0 ? (
+              <p className="muted">Nothing reported.</p>
+            ) : (
+              <HwTable columns={table.columns} rows={table.rows} />
+            )}
+          </Card>
+          <Slots details={details} />
+          <Timings timings={timings} error={timingsError} onRetry={onRetryTimings} />
+        </>
+      }
+    />
   );
 }

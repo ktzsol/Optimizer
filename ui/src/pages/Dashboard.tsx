@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import {
   commands,
+  type CpuDetails,
   type CpuTopology,
   type DiskDetail,
+  type DiskInfo,
   type DramTimings,
+  type GpuSensors,
   type JournalEntry,
+  type MemoryDetails,
   type SystemLoad,
   type SystemSpecs,
   type TweakList,
@@ -12,6 +16,7 @@ import {
 import { Button, Card, Chip, Notice, PageHeader, Section } from "../components/ui";
 import { describeError } from "../lib/errors";
 import { formatStart } from "../lib/format";
+import { infoForDisk, type LiveRead } from "../lib/hwDetailsModel";
 import { formatSpecsText } from "../lib/specsText";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import { usePoll } from "../lib/usePoll";
@@ -45,11 +50,11 @@ type Props = {
   elevated: boolean | null;
 };
 
-/** Each data source keeps its last good data while a reload runs or fails. */
-type Source<T> = { data: T | null; error: string | null; loading: boolean };
+/** Each data source keeps its last good data while a reload runs or fails; `at` is when the last good reply came. */
+type Source<T> = LiveRead<T>;
 
 function emptySource<T>(): Source<T> {
-  return { data: null, error: null, loading: false };
+  return { data: null, error: null, loading: false, at: null };
 }
 
 /** A one-shot source: `reload` keeps stale data, drops replies from older reloads and after unmount. */
@@ -63,7 +68,7 @@ function useSource<T>(fetcher: () => Promise<T>): [Source<T>, () => void] {
     setState((s) => ({ ...s, loading: true }));
     fetchRef.current().then(
       (data) => {
-        if (current()) setState({ data, error: null, loading: false });
+        if (current()) setState({ data, error: null, loading: false, at: Date.now() });
       },
       (e: unknown) => {
         if (current()) setState((s) => ({ ...s, error: describeError(e), loading: false }));
@@ -74,7 +79,7 @@ function useSource<T>(fetcher: () => Promise<T>): [Source<T>, () => void] {
 }
 
 function applySettled<T>(set: Dispatch<SetStateAction<Source<T>>>, r: PromiseSettledResult<T>): void {
-  if (r.status === "fulfilled") set({ data: r.value, error: null, loading: false });
+  if (r.status === "fulfilled") set({ data: r.value, error: null, loading: false, at: Date.now() });
   else set((s) => ({ ...s, error: describeError(r.reason), loading: false }));
 }
 
@@ -154,6 +159,11 @@ export default function Dashboard({ active, elevated }: Props) {
   const [specs, reloadSpecs] = useSource<SystemSpecs>(() => commands.systemSpecs());
   const [topology, reloadTopology] = useSource<CpuTopology>(() => commands.cpuTopology());
   const [disks, reloadDisks] = useSource<DiskDetail[]>(() => commands.diskHealth());
+  // On-demand hardware readings: requested when their tab opens and on Refresh, never on a timer.
+  const [cpuDetails, reloadCpuDetails] = useSource<CpuDetails>(() => commands.cpuDetails());
+  const [gpuDetails, reloadGpuDetails] = useSource<GpuSensors[]>(() => commands.gpuDetails());
+  const [memoryDetails, reloadMemoryDetails] = useSource<MemoryDetails>(() => commands.memoryDetails());
+  const [diskInfos, reloadDiskInfos] = useSource<DiskInfo[]>(() => commands.diskInfo());
   const [tweaks, reloadTweaks] = useSource<TweakList>(() => commands.listTweaks());
   const [cleanups, reloadCleanups] = useSource<JournalEntry[]>(() => commands.recentCleanups());
   const [startup, reloadStartup] = useSource<JournalEntry[]>(() => commands.recentStartupChanges());
@@ -221,7 +231,32 @@ export default function Dashboard({ active, elevated }: Props) {
     reloadDisks();
   }, [diskTabOpen, reloadDisks]);
 
-  const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog, disks].some((x) => x.loading);
+  // The on-demand readings of a tab kind are requested each time that kind becomes the selected one while the page is active
+  // (the first activation included, and a re-activation), so switching from one drive to another does not ask again.
+  const askedKinds = useRef(new Set<string>());
+  const kind = selectedTab.kind;
+  useEffect(() => {
+    if (!active) return;
+    switch (kind) {
+      case "cpu":
+        reloadCpuDetails();
+        break;
+      case "gpu":
+        reloadGpuDetails();
+        break;
+      case "memory":
+        reloadMemoryDetails();
+        break;
+      case "disk":
+        reloadDiskInfos();
+        break;
+      default:
+        return;
+    }
+    askedKinds.current.add(kind);
+  }, [active, kind, reloadCpuDetails, reloadGpuDetails, reloadMemoryDetails, reloadDiskInfos]);
+
+  const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog, disks, cpuDetails, gpuDetails, memoryDetails, diskInfos].some((x) => x.loading);
 
   function refresh() {
     reloadSpecs();
@@ -232,6 +267,10 @@ export default function Dashboard({ active, elevated }: Props) {
     reloadInterruptLog();
     loadTimings(true);
     if (disksAsked.current) reloadDisks();
+    if (kind === "cpu" || askedKinds.current.has("cpu")) reloadCpuDetails();
+    if (kind === "gpu" || askedKinds.current.has("gpu")) reloadGpuDetails();
+    if (kind === "memory" || askedKinds.current.has("memory")) reloadMemoryDetails();
+    if (kind === "disk" || askedKinds.current.has("disk")) reloadDiskInfos();
   }
 
   function copy() {
@@ -258,10 +297,20 @@ export default function Dashboard({ active, elevated }: Props) {
   let detail: ReactNode = null;
   switch (selectedTab.kind) {
     case "cpu":
-      detail = <CpuView specs={specs.data} load={load.data} topology={topology.data} topologySettled={topologySettled} series={loadSeries} elevated={elevated} />;
+      detail = (
+        <CpuView
+          specs={specs.data}
+          load={load.data}
+          topology={topology.data}
+          topologySettled={topologySettled}
+          series={loadSeries}
+          elevated={elevated}
+          details={cpuDetails}
+        />
+      );
       break;
     case "gpu":
-      detail = <GpuView specs={specs.data} load={load.data} series={loadSeries} />;
+      detail = <GpuView specs={specs.data} load={load.data} series={loadSeries} details={gpuDetails} />;
       break;
     case "memory":
       detail = (
@@ -272,6 +321,7 @@ export default function Dashboard({ active, elevated }: Props) {
           timings={timings}
           timingsError={timingsError}
           onRetryTimings={() => loadTimings(true)}
+          details={memoryDetails}
         />
       );
       break;
@@ -281,8 +331,9 @@ export default function Dashboard({ active, elevated }: Props) {
         <DiskView
           disk={list[selectedTab.index] ?? null}
           detail={detailForDisk(disks.data, list, selectedTab.index)}
-          healthLoaded={disks.data !== null}
-          healthError={disks.error}
+          info={infoForDisk(diskInfos.data, list, selectedTab.index)}
+          health={disks}
+          infos={diskInfos}
         />
       );
       break;

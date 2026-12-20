@@ -1793,24 +1793,147 @@ td .button.small + .button.small,
   font-variant-numeric: tabular-nums;
 }
 
-/* New cards are added as further children: the row wraps them. A .hw-wide card takes a whole row. */
+/* One layout for every hardware tab: the live zone (now, charts, sensors) on top, the specification cards below. */
 .hw-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-content: start;
+  min-width: 0;
+}
+
+.hw-detail > * {
+  min-width: 0;
+}
+
+/* Monitoring cards are always the full width, one per row. */
+.hw-monitor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.hw-monitor > .card,
+.hw-info > .card {
+  min-width: 0;
+  background: var(--surface-2);
+  padding: var(--sp-5);
+}
+
+/* Specification cards fill the row they land in (a lone card is as wide as the card around it). A .hw-wide card takes a whole row. */
+.hw-info {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-5);
   min-width: 0;
 }
 
-/* Cards fill the row they land in (a lone card is as wide as the card around it); cards of one row share a height. */
-.hw-detail > .card {
+.hw-info > .card {
   flex: 1 1 260px;
-  min-width: 0;
-  background: var(--surface-2);
-  padding: var(--sp-5);
 }
 
-.hw-detail > .hw-wide {
+.hw-info > .hw-wide {
   flex-basis: 100%;
+}
+
+/* "Read at 14:03:22" / "Reading sensors…" in a card header: pushed to the right, wraps under the title when it must. */
+.hw-status {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tiles: the muted label above, the value below. Long values wrap; a tile never widens its grid. */
+.hw-readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));
+  gap: var(--sp-5) var(--sp-6);
+  margin: 0;
+}
+
+.hw-readings.large {
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+
+.hw-reading {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.hw-reading dt {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+
+.hw-reading dd {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.hw-reading-value {
+  min-width: 0;
+  font-size: var(--fs-l);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hw-readings.large .hw-reading-value {
+  font-size: var(--fs-xl);
+}
+
+.hw-reading-note {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+
+.hw-divider {
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--separator);
+}
+
+.hw-group-title {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+
+/* Titled groups of tiles or small tables, side by side where each gets room. */
+.hw-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--sp-6);
+  align-items: start;
+}
+
+.hw-groups > * {
+  min-width: 0;
+}
+
+.hw-attr-table {
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.hw-attr-table td:nth-child(n + 2) {
+  text-align: right;
+}
+
+.hw-attr-table th:nth-child(n + 2) {
+  text-align: right;
 }
 
 .hw-stack {
