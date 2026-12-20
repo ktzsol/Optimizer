@@ -4284,6 +4284,7 @@ dependencies = [
  "core-types",
  "serde",
  "serde_json",
+ "setup",
  "startup",
  "store",
  "windows",

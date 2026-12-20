@@ -2,7 +2,8 @@
 
 use core_types::{RestartNeed as N, TweakCategory as C, TweakRisk as R, TweakSource as S};
 
-use crate::model::{BuildRange, DnsServers, NicSet, Op, Tweak};
+use super::svc;
+use crate::model::{BuildRange, DnsServers, NicSet, Op, StartType, Tweak};
 
 const NIC_NOTE: &str = "Only the settings your adapter's driver offers are changed.";
 
@@ -256,6 +257,21 @@ pub static TWEAKS: &[Tweak] = &[
             "*JumboPacket",
             NicSet::Value { stored: "1514", label: "Disabled (1514 bytes)", text_has: None, reject_disabled: false },
         )],
+        overrides: &[],
+        live: None,
+    },
+    Tweak {
+        id: "network.device_autosetup_off",
+        category: C::Network,
+        title: "Turn off automatic setup of network devices",
+        effect: "Disables Network Connected Devices Auto-Setup, which installs printers and other devices it finds on your network.",
+        risk: R::Moderate,
+        tradeoff: Some("Network printers and devices must be added by hand in Settings."),
+        note: None,
+        restart: N::Reboot,
+        source: S::Community,
+        builds: BuildRange::from(10240),
+        ops: &[svc("NcdAutoSetup", StartType::Disabled, StartType::Manual)],
         overrides: &[],
         live: None,
     },

@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn advanced_covers_groups() {
         let p = profiles::PROFILES.iter().find(|p| p.id == "advanced").unwrap();
-        assert_eq!(p.tweak_ids.len(), 97);
+        assert_eq!(p.tweak_ids.len(), 101);
         let have: HashSet<&str> = p.tweak_ids.iter().copied().collect();
         for id in ["performance.usb_selective_suspend_off", "performance.pcie_aspm_off", "gaming.refresh_rate_max", "network.nic_power_saving_off", "network.nic_keep_powered", "network.nic_buffers_max", "network.nic_rss_max", "network.nic_flow_control_off", "network.nic_checksum_offload_on", "network.nic_speed_duplex_auto", "network.nic_jumbo_frames_off", "performance.audio_enhancements_off", "performance.voice_focus_off", "ui.lock_screen_spotlight_off"] {
             assert!(have.contains(id), "missing {id}");
@@ -113,6 +113,7 @@ mod tests {
             assert!(have.contains(id), "missing {id}");
         }
         assert!(!have.contains("features.netfx3_on"));
+        assert!(!have.contains("privacy.location_service_off"), "kept out of both presets: Wi-Fi scanning can rely on location");
         assert!(!have.contains("network.dns_cloudflare"));
         assert!(!have.contains("performance.lock_pages_in_memory"), "opt-in only: kept out of both presets");
         assert!(!have.contains("performance.fast_startup_off"), "hibernation_off already turns Fast Startup off");
@@ -130,8 +131,8 @@ mod tests {
     fn normal_is_a_subset_of_advanced() {
         let normal = profiles::PROFILES.iter().find(|p| p.id == "normal").unwrap();
         let advanced = profiles::PROFILES.iter().find(|p| p.id == "advanced").unwrap();
-        assert_eq!(normal.tweak_ids.len(), 69);
-        const ADVANCED_ONLY: [&str; 28] = [
+        assert_eq!(normal.tweak_ids.len(), 70);
+        const ADVANCED_ONLY: [&str; 31] = [
             "privacy.online_speech",
             "privacy.start_web_search",
             "privacy.wap_push_service",
@@ -160,6 +161,9 @@ mod tests {
             "network.nic_speed_duplex_auto",
             "performance.audio_enhancements_off",
             "performance.voice_focus_off",
+            "performance.bitlocker_service_off",
+            "performance.print_spooler_manual",
+            "network.device_autosetup_off",
         ];
         for id in normal.tweak_ids {
             assert!(advanced.tweak_ids.contains(id), "{id} missing from advanced");
@@ -170,8 +174,12 @@ mod tests {
         for id in advanced.tweak_ids {
             assert!(normal.tweak_ids.contains(id) || ADVANCED_ONLY.contains(id), "{id} is in neither normal nor the advanced-only list");
         }
+        for id in ["performance.bitlocker_service_off", "performance.print_spooler_manual", "network.device_autosetup_off", "privacy.location_service_off"] {
+            assert!(!normal.tweak_ids.contains(&id), "{id} must not be in normal");
+        }
+        assert!(!advanced.tweak_ids.contains(&"privacy.location_service_off"), "in neither preset");
         assert_eq!(normal.tweak_ids.len() + ADVANCED_ONLY.len(), advanced.tweak_ids.len());
-        assert_eq!(advanced.tweak_ids.len(), 97);
+        assert_eq!(advanced.tweak_ids.len(), 101);
     }
 
     #[test]

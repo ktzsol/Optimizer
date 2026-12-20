@@ -1563,7 +1563,7 @@ mod tests {
     fn list_returns_the_whole_catalog() {
         let (svc, _, _) = setup();
         let list = svc.list(&CTX, DeviceManagement { domain_joined: true, mdm_enrolled: false }).unwrap();
-        assert_eq!(list.tweaks.len(), 122);
+        assert_eq!(list.tweaks.len(), 127);
         assert_eq!((list.build, list.elevated, list.other_account), (26100, true, false));
         assert!(list.management.domain_joined);
     }
@@ -2358,7 +2358,7 @@ mod smoke_tests {
         let svc = TweaksService::new(store, std::env::temp_dir().join("optimizer-service-smoke-never-written"));
         let ctx = TweaksContext { elevated: false, other_account: false, build: system::os_build() };
         let list = svc.list(&ctx, DeviceManagement::default()).unwrap();
-        assert_eq!(list.tweaks.len(), 122);
+        assert_eq!(list.tweaks.len(), 127);
         assert!(list.build >= 10240, "build {}", list.build);
         for tweak in &list.tweaks {
             for op in tweak.ops.iter().filter(|o| o.kind == TweakOpKind::Registry) {

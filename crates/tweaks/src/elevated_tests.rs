@@ -28,6 +28,13 @@ fn store() -> SharedStore {
     Arc::new(Mutex::new(Store::open_in_memory().unwrap()))
 }
 
+/// Registers the startup service the way the app does. Every test that needs it calls this one function with the same
+/// arguments, so the order in which tests run in one `npm run test:elevated` process doesn't matter. `elevated` is true
+/// for the tests that write; the tests that only read are unaffected by it.
+fn register_startup_for_tests() {
+    crate::register_startup_service(Arc::new(startup::StartupService::with_store(store())), true);
+}
+
 fn baselines_empty(s: &SharedStore) -> bool {
     s.lock().unwrap().baseline_all().unwrap().is_empty()
 }
@@ -775,7 +782,7 @@ fn startup_profile_read_never_lists_a_never_or_skipped_service() {
     use startup::allowlist::NEVER_SERVICES;
     use startup::profile::PROFILE_SKIP_SERVICES;
 
-    crate::register_startup_service(Arc::new(startup::StartupService::with_store(store())), false);
+    register_startup_for_tests();
     let t0 = std::time::Instant::now();
     let items = RealBackend.read_startup_profile().expect("the startup profile can be read");
     let cold = t0.elapsed();
@@ -887,4 +894,387 @@ fn mmagent_keep_compression_apply_and_undo() {
     assert_eq!(crate::mmagent::read().unwrap(), MmAgentCurrent::Set(snapshot));
     assert_eq!(RealBackend.read_service("SysMain").unwrap(), start_at_test_start);
     assert!(baselines_empty(&s));
+}
+
+/// Starts a service again on drop when it was running before the test. Declared before the `ServiceGuard` of the
+/// same service so it drops after it: the start type is back first, then the service is started.
+struct RunningGuard {
+    name: &'static str,
+    was_running: bool,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        let b = RealBackend;
+        if self.was_running
+            && b.service_running(self.name) == Ok(false)
+            && let Err(e) = b.start_service(self.name)
+        {
+            eprintln!("starting service {} again failed: {e}", self.name);
+        }
+    }
+}
+
+/// The text of `sc.exe <verb> <name>`.
+fn sc_output(verb: &str, name: &str) -> String {
+    let out = std::process::Command::new("sc.exe").args([verb, name]).output().expect("run sc.exe");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The line of `text` that contains `key`, trimmed.
+fn sc_line(text: &str, key: &str) -> String {
+    text.lines().find(|l| l.contains(key)).map_or_else(|| format!("{key}: (no such line)"), |l| l.trim().to_owned())
+}
+
+/// The raw `Start` value of a service in the registry, read without the app's own code.
+fn service_start_value(name: &str) -> u32 {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(format!(r"SYSTEM\CurrentControlSet\Services\{name}"), KEY_READ | KEY_WOW64_64KEY)
+        .and_then(|k| k.get_value::<u32, _>("Start"))
+        .expect("read the service's Start value")
+}
+
+/// Prints what `sc.exe` and the registry say about `name`, and returns (qc text, query text, Start value).
+fn report_service(stage: &str, name: &str) -> (String, String, u32) {
+    let (qc, query, start) = (sc_output("qc", name), sc_output("query", name), service_start_value(name));
+    eprintln!("{stage}: {} | {} | registry Start = {start}", sc_line(&qc, "START_TYPE"), sc_line(&query, "STATE"));
+    (qc, query, start)
+}
+
+/// Asserts that Windows itself reports the service as disabled and stopped.
+fn assert_disabled_and_stopped(stage: &str, name: &str) {
+    let (qc, query, start) = report_service(stage, name);
+    assert!(qc.contains("DISABLED"), "{stage}: sc qc says {}", sc_line(&qc, "START_TYPE"));
+    assert!(query.contains("STOPPED"), "{stage}: sc query says {}", sc_line(&query, "STATE"));
+    assert_eq!(start, 4, "{stage}: registry Start");
+}
+
+#[test]
+#[ignore = "changes real machine settings and restores them; run from an elevated shell with `npm run test:elevated`"]
+fn whesvc_tweak_disables_and_stops_it() {
+    require_elevated();
+    const NAME: &str = "whesvc";
+    let original = RealBackend.read_service(NAME).unwrap();
+    if original == ServiceCurrent::NotPresent {
+        eprintln!("skipped: service {NAME} is not present");
+        return;
+    }
+    let was_running = crate::svc::is_running(NAME).unwrap();
+    // Dropped in reverse order: the start type goes back first, then the service is started if it ran before.
+    let _running = RunningGuard { name: NAME, was_running };
+    let _guard = ServiceGuard { name: NAME, original };
+    let t = catalog::find("privacy.health_experiences_off").unwrap();
+    let s = store();
+    report_service("before", NAME);
+
+    let out = apply(&RealBackend, &s, t, 1);
+    assert!(out.ok, "{}", out.message);
+    assert_disabled_and_stopped("after apply", NAME);
+
+    let out = revert(&RealBackend, &s, t, 2);
+    assert!(out.ok, "{}", out.message);
+    assert_eq!(RealBackend.read_service(NAME).unwrap(), original);
+    if was_running && matches!(original, ServiceCurrent::Start(StartType::Auto | StartType::AutoDelayed)) {
+        assert_eq!(RealBackend.service_running(NAME), Ok(true), "the revert starts the service again");
+    }
+    report_service("after revert", NAME);
+}
+
+/// Asserts that `sc.exe qc` shows the start type `set` asks for, and prints that line.
+fn assert_sc_start_type(stage: &str, name: &str, set: StartType) {
+    let line = sc_line(&sc_output("qc", name), "START_TYPE");
+    eprintln!("{stage}: {name}: {line}");
+    let want = match set {
+        StartType::Disabled => "DISABLED",
+        StartType::Manual => "DEMAND_START",
+        StartType::Auto | StartType::AutoDelayed => "AUTO_START",
+    };
+    assert!(line.contains(want), "{stage}: sc qc says {line} for {name}, expected {want}");
+}
+
+/// A service a tweak changes, as it was before the test: start type and whether it ran.
+struct SavedService {
+    name: &'static str,
+    set: StartType,
+    original: ServiceCurrent,
+    was_running: bool,
+}
+
+/// Records every `Op::Service` of the given tweaks that is installed on this PC (a missing one is reported and left out).
+fn saved_services(ids: &[&str]) -> Vec<SavedService> {
+    let mut out: Vec<SavedService> = Vec::new();
+    for id in ids {
+        let tweak = catalog::find(id).unwrap_or_else(|| panic!("catalog tweak {id}"));
+        for op in tweak.ops {
+            let Op::Service { name, set, .. } = op else { continue };
+            if out.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            let original = RealBackend.read_service(name).unwrap();
+            if original == ServiceCurrent::NotPresent {
+                eprintln!("skipped: service {name} ({id}) is not present");
+                continue;
+            }
+            let was_running = crate::svc::is_running(name).unwrap();
+            out.push(SavedService { name, set: *set, original, was_running });
+        }
+    }
+    out
+}
+
+/// One guard pair per saved service. Declare the first Vec before the second so that, on unwind, the start types are
+/// put back first and the services that ran are started afterwards.
+fn running_guards(saved: &[SavedService]) -> Vec<RunningGuard> {
+    saved.iter().map(|s| RunningGuard { name: s.name, was_running: s.was_running }).collect()
+}
+
+fn service_guards(saved: &[SavedService]) -> Vec<ServiceGuard> {
+    saved.iter().map(|s| ServiceGuard { name: s.name, original: s.original }).collect()
+}
+
+/// The startup profile now as sorted (id, enabled) pairs, from a fresh scan.
+fn startup_state() -> Vec<(String, bool)> {
+    let mut state: Vec<(String, bool)> =
+        crate::startup_profile::read_fresh().expect("read the startup profile").into_iter().map(|i| (i.id, i.enabled)).collect();
+    state.sort();
+    state
+}
+
+/// The display names of the startup items with the given ids (an unknown id is shown as itself).
+fn startup_names(ids: &[String]) -> Vec<String> {
+    let items = crate::startup_profile::read_fresh().unwrap_or_default();
+    ids.iter().map(|id| items.iter().find(|i| i.id == *id).map_or_else(|| id.clone(), |i| i.name.clone())).collect()
+}
+
+/// Last resort for the startup items: on drop, switches back on every item that was on in the snapshot and is off now.
+struct StartupFallbackGuard {
+    was_enabled: Vec<String>,
+}
+
+impl Drop for StartupFallbackGuard {
+    fn drop(&mut self) {
+        let fresh = match crate::startup_profile::read_fresh() {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("startup fallback: couldn't read the startup profile: {e}");
+                return;
+            }
+        };
+        let off: Vec<(String, String)> =
+            fresh.into_iter().filter(|i| !i.enabled && self.was_enabled.contains(&i.id)).map(|i| (i.id, i.name)).collect();
+        if off.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = off.iter().map(|(id, _)| id.clone()).collect();
+        let name_of = |id: &str| off.iter().find(|(i, _)| i == id).map_or_else(|| id.to_owned(), |(_, n)| n.clone());
+        match crate::startup_profile::write(&ids, true) {
+            Ok(results) => {
+                for (id, outcome) in results {
+                    match outcome {
+                        Ok(()) => eprintln!("startup fallback: put {} back on", name_of(&id)),
+                        Err(e) => eprintln!("startup fallback: couldn't put {} back on: {e}", name_of(&id)),
+                    }
+                }
+            }
+            Err(e) => eprintln!("startup fallback: couldn't switch the items back on: {e}"),
+        }
+    }
+}
+
+/// Plans and runs one action for the given tweak ids on `service`, as the Tweaks page does.
+fn run_changes(
+    service: &crate::TweaksService,
+    ctx: &crate::TweaksContext,
+    ids: &[String],
+    action: core_types::TweakAction,
+) -> Result<Vec<core_types::TweakRunItem>, String> {
+    let changes: Vec<core_types::TweakChange> =
+        ids.iter().map(|id| core_types::TweakChange { id: id.clone(), action }).collect();
+    let plan = service.plan(ctx, changes, core_types::unix_now()).map_err(|e| format!("plan: {e:?}"))?;
+    let result = service.run(ctx, &plan.plan_id, false, core_types::unix_now()).map_err(|e| format!("run: {e:?}"))?;
+    Ok(result.items)
+}
+
+/// Undoes the would-change ids of a preset test on drop unless disarmed, and reports every error or failed item.
+struct RevertGuard<'a> {
+    service: &'a crate::TweaksService,
+    ctx: &'a crate::TweaksContext,
+    ids: Vec<String>,
+    armed: bool,
+}
+
+impl Drop for RevertGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        eprintln!("revert guard: undoing {:?}", self.ids);
+        match run_changes(self.service, self.ctx, &self.ids, core_types::TweakAction::Revert) {
+            Ok(items) => {
+                for item in items.iter().filter(|i| !i.ok || i.skipped) {
+                    eprintln!("revert guard: {item:?}");
+                }
+            }
+            Err(e) => eprintln!("revert guard: undo failed: {e}"),
+        }
+    }
+}
+
+/// Applies each setup preset that holds the whesvc tweak through the same plan and run path as the Tweaks page, and
+/// undoes it. Only the tweaks in ALLOWED are ever applied: when a preset would change anything else on this PC (or
+/// nothing), that preset is skipped loudly, because the test couldn't put the rest back. Without
+/// `OPTIMIZER_PRESET_APPLY=1` it only prints what each preset would change (a dry run, nothing is written).
+#[test]
+#[ignore = "changes real machine settings and restores them; run from an elevated shell with `npm run test:elevated`"]
+fn presets_disable_whesvc() {
+    use core_types::{TweakAction, TweakChange};
+
+    require_elevated();
+    const NAME: &str = "whesvc";
+    const ID: &str = "privacy.health_experiences_off";
+    const STARTUP_ID: &str = "performance.startup_extras_off";
+    const ALLOWED: [&str; 5] = [
+        ID,
+        "performance.bitlocker_service_off",
+        "performance.print_spooler_manual",
+        "network.device_autosetup_off",
+        STARTUP_ID,
+    ];
+    register_startup_for_tests();
+    let apply_for_real = std::env::var("OPTIMIZER_PRESET_APPLY").is_ok_and(|v| v == "1");
+
+    // Drop order is the reverse of declaration: the revert guard (inside the loop), then the startup fallback, then the
+    // service start types, then the running state.
+    let saved = saved_services(&ALLOWED[..4]);
+    let _running = running_guards(&saved);
+    let _service_guards = service_guards(&saved);
+    let startup_before = startup_state();
+    let _startup_fallback =
+        StartupFallbackGuard { was_enabled: startup_before.iter().filter(|(_, enabled)| *enabled).map(|(id, _)| id.clone()).collect() };
+
+    let ctx = crate::TweaksContext {
+        elevated: true,
+        other_account: startup::account::elevated_as_different_account(),
+        build: crate::system::os_build(),
+    };
+    let backup_dir = std::env::temp_dir().join(format!("optimizer-preset-test-{}", std::process::id()));
+
+    let overview = setup::overview();
+    let profiles: Vec<_> = overview.profiles.iter().filter(|p| p.tweak_ids.iter().any(|id| id == ID)).collect();
+    assert!(!profiles.is_empty(), "no setup preset holds {ID}");
+    for profile in profiles {
+        let service = crate::TweaksService::new(store(), backup_dir.clone());
+        let mut ids: Vec<&String> = Vec::new();
+        for id in &profile.tweak_ids {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let changes: Vec<TweakChange> = ids.iter().map(|id| TweakChange { id: (*id).clone(), action: TweakAction::Apply }).collect();
+        let plan = service.plan(&ctx, changes, core_types::unix_now()).unwrap();
+        let would_change: Vec<String> = plan.items.iter().filter(|i| i.skip_reason.is_none()).map(|i| i.id.clone()).collect();
+        eprintln!("preset {}: would change {would_change:?}", profile.id);
+        if would_change.iter().any(|id| id == STARTUP_ID) {
+            let on: Vec<String> =
+                crate::startup_profile::read_fresh().unwrap().into_iter().filter(|i| i.enabled).map(|i| i.name).collect();
+            eprintln!("preset {}: {STARTUP_ID} would switch off these startup items: {on:?}", profile.id);
+        }
+        if would_change.is_empty() || !would_change.iter().all(|id| ALLOWED.contains(&id.as_str())) {
+            eprintln!(
+                "SKIPPED preset {}: would change {would_change:?}; criterion 2 NOT checked for it",
+                profile.id
+            );
+            continue;
+        }
+        if !apply_for_real {
+            eprintln!("dry run: set OPTIMIZER_PRESET_APPLY=1 to apply");
+            continue;
+        }
+
+        // Only the would-change ids run, never the full preset plan.
+        let mut guard = RevertGuard { service: &service, ctx: &ctx, ids: would_change.clone(), armed: true };
+        let items = run_changes(&service, &ctx, &would_change, TweakAction::Apply).unwrap();
+        for item in &items {
+            assert!(item.ok && !item.skipped, "preset {}: {item:?}", profile.id);
+        }
+        let now_state = startup_state();
+        let changed: Vec<String> =
+            now_state.iter().filter(|s| !startup_before.contains(s)).map(|(id, _)| id.clone()).collect();
+        eprintln!("preset {}: startup items changed by the run: {:?}", profile.id, startup_names(&changed));
+        if would_change.iter().any(|id| id == ID) {
+            assert_disabled_and_stopped(&format!("preset {} applied", profile.id), NAME);
+        } else {
+            eprintln!("preset {}: {ID} wasn't part of this run", profile.id);
+        }
+        for id in would_change.iter().filter(|id| id.as_str() != ID && id.as_str() != STARTUP_ID) {
+            for op in catalog::find(id).unwrap().ops {
+                let Op::Service { name, set, .. } = op else { continue };
+                assert_sc_start_type(&format!("preset {} applied", profile.id), name, *set);
+            }
+        }
+
+        let back = run_changes(&service, &ctx, &would_change, TweakAction::Revert).unwrap();
+        if back.iter().all(|i| i.ok) {
+            guard.armed = false;
+        }
+        for item in &back {
+            assert!(item.ok, "preset {} undo: {item:?}", profile.id);
+            if item.skipped {
+                eprintln!("preset {} undo: skipped {item:?}", profile.id);
+            }
+        }
+        for s in &saved {
+            assert_eq!(RealBackend.read_service(s.name).unwrap(), s.original, "preset {} undo: {}", profile.id, s.name);
+        }
+        assert_eq!(startup_state(), startup_before, "preset {} undo: the startup items are not as they were", profile.id);
+        report_service(&format!("preset {} undone", profile.id), NAME);
+    }
+    let _ = std::fs::remove_dir_all(&backup_dir);
+}
+
+#[test]
+#[ignore = "changes real machine settings and restores them; run from an elevated shell with `npm run test:elevated`"]
+fn advanced_service_tweaks_apply_and_undo() {
+    require_elevated();
+    const IDS: [&str; 4] = [
+        "performance.bitlocker_service_off",
+        "performance.print_spooler_manual",
+        "network.device_autosetup_off",
+        "privacy.location_service_off",
+    ];
+    for id in IDS {
+        let t = catalog::find(id).unwrap_or_else(|| panic!("catalog tweak {id}"));
+        let saved = saved_services(&[id]);
+        if saved.is_empty() {
+            eprintln!("skipped {id}: none of its services is present");
+            continue;
+        }
+        // Dropped in reverse order: the start types go back first, then the services that ran are started.
+        let _running = running_guards(&saved);
+        let _guards = service_guards(&saved);
+        let s = store();
+        for sv in &saved {
+            report_service(&format!("{id} before"), sv.name);
+        }
+
+        let out = apply(&RealBackend, &s, t, 1);
+        assert!(out.ok, "{id}: {}", out.message);
+        for sv in &saved {
+            assert_sc_start_type(&format!("{id} applied"), sv.name, sv.set);
+            if sv.set == StartType::Disabled {
+                let query = sc_output("query", sv.name);
+                assert!(query.contains("STOPPED"), "{id} applied: sc query says {} for {}", sc_line(&query, "STATE"), sv.name);
+            }
+        }
+
+        let out = revert(&RealBackend, &s, t, 2);
+        assert!(out.ok, "{id} undo: {}", out.message);
+        for sv in &saved {
+            assert_eq!(RealBackend.read_service(sv.name).unwrap(), sv.original, "{id} undo: {}", sv.name);
+            if sv.was_running && matches!(sv.original, ServiceCurrent::Start(StartType::Auto | StartType::AutoDelayed)) {
+                assert_eq!(RealBackend.service_running(sv.name), Ok(true), "{id} undo: {} runs again", sv.name);
+            }
+            report_service(&format!("{id} undone"), sv.name);
+        }
+    }
 }

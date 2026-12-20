@@ -19,6 +19,12 @@ pub trait Backend {
     fn read_service(&self, name: &str) -> Result<ServiceCurrent, String>;
     /// `Other(n)` writes the raw start type `n` with the delayed flag off.
     fn write_service(&self, name: &str, start: &ServiceCurrent) -> Result<(), String>;
+    /// Whether the service is running now. A missing service is an error.
+    fn service_running(&self, name: &str) -> Result<bool, String>;
+    /// Sends STOP and waits (bounded) until it has stopped; already stopped is Ok.
+    fn stop_service(&self, name: &str) -> Result<(), String>;
+    /// Starts it and waits (bounded) until it runs; already running is Ok.
+    fn start_service(&self, name: &str) -> Result<(), String>;
     fn read_task(&self, path: &str) -> Result<TaskCurrent, String>;
     fn write_task(&self, path: &str, enabled: bool) -> Result<(), String>;
     fn active_scheme(&self) -> Result<u128, String>;
@@ -113,6 +119,10 @@ pub trait Backend {
     fn stop_sysmain(&self) -> Result<(), String>;
 }
 
+/// How long a service stop or start may take before the engine gives up waiting.
+#[cfg(windows)]
+const SERVICE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The real registry, Service Control Manager and Task Scheduler.
 pub struct RealBackend;
 
@@ -135,6 +145,15 @@ impl Backend for RealBackend {
     }
     fn write_service(&self, name: &str, start: &ServiceCurrent) -> Result<(), String> {
         crate::svc::write(name, start)
+    }
+    fn service_running(&self, name: &str) -> Result<bool, String> {
+        crate::svc::is_running(name)
+    }
+    fn stop_service(&self, name: &str) -> Result<(), String> {
+        crate::svc::stop_and_wait(name, SERVICE_WAIT)
+    }
+    fn start_service(&self, name: &str) -> Result<(), String> {
+        crate::svc::start_and_wait(name, SERVICE_WAIT)
     }
     fn read_task(&self, path: &str) -> Result<TaskCurrent, String> {
         crate::task::read(path)
@@ -303,6 +322,15 @@ impl Backend for RealBackend {
         Err(UNSUPPORTED.to_owned())
     }
     fn write_service(&self, _: &str, _: &ServiceCurrent) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn service_running(&self, _: &str) -> Result<bool, String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn stop_service(&self, _: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn start_service(&self, _: &str) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
     }
     fn read_task(&self, _: &str) -> Result<TaskCurrent, String> {
@@ -515,16 +543,30 @@ pub(crate) mod fake {
         fail_on: Option<String>,
         /// `read_nic` fails.
         nic_reads_fail: bool,
-        /// SysMain's runtime state and the memory-manager components.
+        /// The memory-manager components.
         mm: MmFake,
+        /// Per-service running state by lowercase name. A service not listed is stopped, except SysMain (running).
+        running: HashMap<String, bool>,
+        /// Lowercase names of services whose `write_service` reports Ok and changes nothing.
+        ignore_service_writes: BTreeSet<String>,
+        /// Lowercase names of services whose `stop_service` fails.
+        fail_service_stop: BTreeSet<String>,
+        /// `write_startup_profile` reports Ok and changes nothing.
+        ignore_startup_writes: bool,
         calls: Vec<String>,
     }
 
-    /// The fake's SysMain runtime state and memory-manager components. SysMain's start type is not here: it
-    /// comes from the ordinary service table, so applying "Turn off SysMain" through the fake affects it.
+    impl State {
+        fn is_running(&self, name: &str) -> bool {
+            let key = name.to_lowercase();
+            let default = key == "sysmain";
+            self.running.get(&key).copied().unwrap_or(default)
+        }
+    }
+
+    /// The fake's memory-manager components. SysMain's start type and running state are not here: they come from
+    /// the ordinary service tables, so applying "Turn off SysMain" through the fake affects them.
     struct MmFake {
-        /// SysMain is in the running state (default true).
-        sysmain_running: bool,
         /// The components (default: Windows' own, all on).
         mmagent: MmAgentSet,
         /// A write applies only its Enable half, then fails.
@@ -533,7 +575,7 @@ pub(crate) mod fake {
 
     impl Default for MmFake {
         fn default() -> Self {
-            MmFake { sysmain_running: true, mmagent: crate::model::MMAGENT_WINDOWS_DEFAULT, fail_after_enable: false }
+            MmFake { mmagent: crate::model::MMAGENT_WINDOWS_DEFAULT, fail_after_enable: false }
         }
     }
 
@@ -590,11 +632,36 @@ pub(crate) mod fake {
 
         /// Sets whether SysMain is in the running state (models a start, a stop or a reboot).
         pub(crate) fn set_sysmain_running(&self, running: bool) {
-            self.state().mm.sysmain_running = running;
+            self.set_service_running("sysmain", running);
         }
 
         pub(crate) fn sysmain_running(&self) -> bool {
-            self.state().mm.sysmain_running
+            self.service_is_running("sysmain")
+        }
+
+        /// Sets whether a service is in the running state (models a start, a stop or a reboot).
+        pub(crate) fn set_service_running(&self, name: &str, running: bool) {
+            self.state().running.insert(name.to_lowercase(), running);
+        }
+
+        /// Whether a service is in the running state; a service never set reads as stopped (SysMain as running).
+        pub(crate) fn service_is_running(&self, name: &str) -> bool {
+            self.state().is_running(name)
+        }
+
+        /// `write_service` for this service reports Ok but leaves it as it is, as when Windows doesn't take the change.
+        pub(crate) fn ignore_service_writes(&self, name: &str) {
+            self.state().ignore_service_writes.insert(name.to_lowercase());
+        }
+
+        /// `stop_service` for this service fails.
+        pub(crate) fn fail_service_stop(&self, name: &str) {
+            self.state().fail_service_stop.insert(name.to_lowercase());
+        }
+
+        /// `write_startup_profile` reports Ok for every id but changes nothing.
+        pub(crate) fn ignore_startup_writes(&self) {
+            self.state().ignore_startup_writes = true;
         }
 
         pub(crate) fn set_mmagent(&self, set: MmAgentSet) {
@@ -930,7 +997,35 @@ pub(crate) mod fake {
 
         fn write_service(&self, name: &str, start: &ServiceCurrent) -> Result<(), String> {
             self.before_write(format!("write_service {}", name.to_lowercase()), name)?;
-            self.state().services.insert(name.to_lowercase(), *start);
+            let mut s = self.state();
+            if !s.ignore_service_writes.contains(&name.to_lowercase()) {
+                s.services.insert(name.to_lowercase(), *start);
+            }
+            Ok(())
+        }
+
+        fn service_running(&self, name: &str) -> Result<bool, String> {
+            let s = self.state();
+            match s.services.get(&name.to_lowercase()) {
+                None | Some(ServiceCurrent::NotPresent) => Err("the service isn't installed".to_owned()),
+                Some(_) => Ok(s.is_running(name)),
+            }
+        }
+
+        fn stop_service(&self, name: &str) -> Result<(), String> {
+            let mut s = self.state();
+            s.calls.push(format!("stop_service:{name}"));
+            if s.fail_service_stop.contains(&name.to_lowercase()) {
+                return Err("it didn't stop in time".to_owned());
+            }
+            s.running.insert(name.to_lowercase(), false);
+            Ok(())
+        }
+
+        fn start_service(&self, name: &str) -> Result<(), String> {
+            let mut s = self.state();
+            s.calls.push(format!("start_service:{name}"));
+            s.running.insert(name.to_lowercase(), true);
             Ok(())
         }
 
@@ -939,7 +1034,7 @@ pub(crate) mod fake {
             Ok(match s.services.get("sysmain").copied().unwrap_or(ServiceCurrent::NotPresent) {
                 ServiceCurrent::NotPresent => MmAgentCurrent::Missing,
                 ServiceCurrent::Start(StartType::Disabled) => MmAgentCurrent::SysMainDisabled,
-                _ if !s.mm.sysmain_running => MmAgentCurrent::NotRunning,
+                _ if !s.is_running("sysmain") => MmAgentCurrent::NotRunning,
                 _ => MmAgentCurrent::Set(s.mm.mmagent),
             })
         }
@@ -949,7 +1044,7 @@ pub(crate) mod fake {
             match s.services.get("sysmain").copied().unwrap_or(ServiceCurrent::NotPresent) {
                 ServiceCurrent::NotPresent | ServiceCurrent::Start(StartType::Disabled) => Err(crate::model::SYSMAIN_OFF.to_owned()),
                 _ => {
-                    s.mm.sysmain_running = true;
+                    s.running.insert("sysmain".to_owned(), true);
                     Ok(())
                 }
             }
@@ -1226,12 +1321,15 @@ pub(crate) mod fake {
             self.before_write(format!("write_startup_profile {enabled} {}", ids.len()), "startup")?;
             let mut s = self.state();
             let fail = s.startup_fail.clone();
+            let ignore = s.ignore_startup_writes;
             let mut out = Vec::new();
             for id in ids {
                 let r = if fail.contains(id) {
                     Err("Access is denied".to_owned())
                 } else if let Some(item) = s.startup.iter_mut().find(|i| i.id == *id) {
-                    item.enabled = enabled;
+                    if !ignore {
+                        item.enabled = enabled;
+                    }
                     Ok(())
                 } else {
                     Err("Not a profile item".to_owned())
@@ -1261,12 +1359,12 @@ pub(crate) mod fake {
             let s = self.state();
             Ok(match s.services.get("sysmain").copied().unwrap_or(ServiceCurrent::NotPresent) {
                 ServiceCurrent::NotPresent | ServiceCurrent::Start(StartType::Disabled) => false,
-                _ => s.mm.sysmain_running,
+                _ => s.is_running("sysmain"),
             })
         }
 
         fn stop_sysmain(&self) -> Result<(), String> {
-            self.state().mm.sysmain_running = false;
+            self.state().running.insert("sysmain".to_owned(), false);
             Ok(())
         }
 

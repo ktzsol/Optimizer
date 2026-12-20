@@ -133,8 +133,8 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_has_122_tweaks() {
-        assert_eq!(all().count(), 122);
+    fn the_catalog_has_127_tweaks() {
+        assert_eq!(all().count(), 127);
     }
 
     #[test]
