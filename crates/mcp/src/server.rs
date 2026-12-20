@@ -39,9 +39,10 @@ impl ServerHandle {
     }
 }
 
-/// Binds 127.0.0.1:`port` and listens. On Windows the socket gets SO_EXCLUSIVEADDRUSE before the bind: without it a
-/// program of the same account could bind the same port with SO_REUSEADDR and receive the agents' connections and
-/// tokens. If the option can't be set there is no fallback to a plain bind.
+/// Binds 127.0.0.1:`port` and listens. On Windows the socket gets SO_EXCLUSIVEADDRUSE before the bind, so that no
+/// other socket can share the port and receive the agents' connections and tokens. Microsoft documents that without it
+/// a SO_REUSEADDR socket of the same account may bind the same port; Windows 11 build 26300 refused that in a test even
+/// without the option, so here it is defence in depth. If the option can't be set there is no fallback to a plain bind.
 #[cfg(windows)]
 fn bind_loopback(port: u16) -> io::Result<StdListener> {
     use std::net::SocketAddr;
@@ -162,4 +163,29 @@ fn into_hyper(res: HttpResponse) -> Response<Full<Bytes>> {
         *fallback.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
         fallback
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::os::windows::io::AsRawSocket;
+
+    use windows::core::PSTR;
+    use windows::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOCKET, SOL_SOCKET, getsockopt};
+
+    use super::bind_loopback;
+
+    #[test]
+    fn the_listener_is_bound_with_exclusive_address_use() {
+        let listener = bind_loopback(0).expect("bind");
+        let mut buf = [0u8; 4];
+        let mut len = buf.len() as i32;
+        // SAFETY: the handle is a live socket owned by `listener` for the whole call, and `buf` is a live 4-byte
+        // buffer whose size is passed in `len`.
+        let rc = unsafe {
+            getsockopt(SOCKET(listener.as_raw_socket() as usize), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, PSTR(buf.as_mut_ptr()), &mut len)
+        };
+        assert_eq!(rc, 0, "getsockopt failed");
+        assert_eq!(len, 4);
+        assert_ne!(i32::from_ne_bytes(buf), 0, "SO_EXCLUSIVEADDRUSE is not set on the listener");
+    }
 }

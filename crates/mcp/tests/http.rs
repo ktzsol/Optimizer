@@ -243,8 +243,8 @@ fn start_if_enabled_listens_only_when_the_saved_switch_is_on() {
     assert!(can_bind(port));
 }
 
-/// Without SO_EXCLUSIVEADDRUSE a program of the same account could bind the port again with SO_REUSEADDR and take
-/// over the agents' connections (and their tokens).
+/// On current Windows a second SO_REUSEADDR or plain bind to the bound port is refused. Whether SO_EXCLUSIVEADDRUSE
+/// itself is set is checked by the unit test in `server.rs`.
 #[cfg(windows)]
 #[test]
 fn another_socket_cannot_share_the_port_even_with_address_reuse() {
