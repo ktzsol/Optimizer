@@ -16,8 +16,12 @@ import Updates from "./pages/Updates";
 import Settings from "./pages/Settings";
 import Security from "./pages/Security";
 import { DisplayConfirmHost } from "./components/DisplayConfirm";
+import TabBar from "./components/TabBar";
 import { describeError } from "./lib/errors";
-import { HOME_LABEL, pageLabel, type Page } from "./lib/pages";
+import { isFillPage, pageLabel, type Page } from "./lib/pages";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/components.css";
 import "./App.css";
 
 function App() {
@@ -34,18 +38,12 @@ function App() {
   const [visited, setVisited] = useState<Set<Page>>(() => new Set<Page>(["dashboard"]));
 
   const contentRef = useRef<HTMLElement>(null);
-  const homeRef = useRef<HTMLDivElement>(null);
-  const homeBtnRef = useRef<HTMLButtonElement>(null);
   const homeScroll = useRef(0);
-  const leftVia = useRef<Page | null>(null);
   const prevPage = useRef<Page>("dashboard");
 
   function goTo(next: Page) {
-    // Remember where Home was scrolled, and which card was used, before it gets hidden.
-    if (page === "dashboard" && next !== "dashboard") {
-      homeScroll.current = contentRef.current?.scrollTop ?? 0;
-      leftVia.current = next;
-    }
+    // Remember where Overview was scrolled before it gets hidden.
+    if (page === "dashboard" && next !== "dashboard") homeScroll.current = contentRef.current?.scrollTop ?? 0;
     setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
     setPage(next);
   }
@@ -54,35 +52,17 @@ function App() {
     goTo(next);
   }
 
-  // Runs before paint so Home never flashes at the top: scroll first, then focus without scrolling.
+  // Runs before paint so Overview never flashes at the top. Pages other than Overview open scrolled to the top. When the change did
+  // not come from the tab bar (e.g. a button inside a page), focus moves to the page area so keyboard users start there.
   useLayoutEffect(() => {
-    const from = prevPage.current;
+    if (prevPage.current === page) return;
     prevPage.current = page;
     const content = contentRef.current;
-    if (page === "dashboard") {
-      if (content) content.scrollTop = homeScroll.current;
-      if (from !== "dashboard" && leftVia.current) {
-        const card = homeRef.current?.querySelector<HTMLElement>(`[data-page-card="${leftVia.current}"]`);
-        card?.focus({ preventScroll: true });
-      }
-    } else {
-      if (content) content.scrollTop = 0;
-      if (from === "dashboard") homeBtnRef.current?.focus({ preventScroll: true });
-    }
+    if (!content) return;
+    content.scrollTop = page === "dashboard" ? homeScroll.current : 0;
+    const active = document.activeElement;
+    if (!(active instanceof Element && active.closest(".tabbar"))) content.focus({ preventScroll: true });
   }, [page]);
-
-  useEffect(() => {
-    if (page === "dashboard") return;
-    function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented || !e.altKey || e.key !== "ArrowLeft") return;
-      const t = e.target;
-      if (t instanceof HTMLElement && (t.matches("input, textarea, select") || t.isContentEditable)) return;
-      e.preventDefault();
-      navigate("dashboard");
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
 
   useEffect(() => {
     commands
@@ -109,88 +89,78 @@ function App() {
 
   return (
     <div className="shell">
-      <header className="topbar">
-        {page !== "dashboard" ? (
-          <>
-            <button ref={homeBtnRef} type="button" className="button small" aria-label="Back to Home" onClick={() => navigate("dashboard")}>
-              ← {HOME_LABEL}
-            </button>
-            <span className="topbar-title">{pageLabel(page)}</span>
-          </>
-        ) : (
-          <span className="topbar-title">Optimizer</span>
-        )}
-        <span className="topbar-mode">{elevated === null ? "" : elevated ? "Administrator" : "Standard user"}</span>
-      </header>
-      <main className="content" ref={contentRef}>
-        {storeHealth?.kind === "recovered" && !healthDismissed && (
-          <p role="alert" className="notice error">
-            The history database was damaged and has been reset. The old file was kept at {storeHealth.movedTo}. Undo for earlier changes isn't
-            available.{" "}
-            <button type="button" className="button" onClick={() => setHealthDismissed(true)}>
-              Dismiss
-            </button>
-          </p>
-        )}
-        {storeHealth?.kind === "memoryOnly" && (
-          <p role="alert" className="notice error">
-            {storeHealth.reason} Undo history won't be saved this session.
-          </p>
-        )}
-        {/* Stays mounted so its data survives switching pages; polling runs only while it is the active page. */}
-        {visited.has("dashboard") && (
-          <div hidden={page !== "dashboard"} ref={homeRef}>
-            <Dashboard
-              active={page === "dashboard"}
-              onNavigate={navigate}
-              elevated={elevated}
-              version={version}
-              storeHealth={storeHealth}
-            />
+      <TabBar page={page} onSelect={navigate} mode={elevated === null ? "" : elevated ? "Administrator" : "Standard user"} />
+      <main className="content" ref={contentRef} tabIndex={-1} aria-label={pageLabel(page)} data-layout={isFillPage(page) ? "fill" : "scroll"}>
+        <div className="content-inner">
+          {storeHealth?.kind === "recovered" && !healthDismissed && (
+            <p role="alert" className="notice error">
+              The history database was damaged and has been reset. The old file was kept at {storeHealth.movedTo}. Undo for earlier changes isn't
+              available.{" "}
+              <button type="button" className="button" onClick={() => setHealthDismissed(true)}>
+                Dismiss
+              </button>
+            </p>
+          )}
+          {storeHealth?.kind === "memoryOnly" && (
+            <p role="alert" className="notice error">
+              {storeHealth.reason} Undo history won't be saved this session.
+            </p>
+          )}
+          {/* Stays mounted so its data survives switching pages; polling runs only while it is the active page. */}
+          {visited.has("dashboard") && (
+            <div hidden={page !== "dashboard"}>
+              <Dashboard
+                active={page === "dashboard"}
+                onNavigate={navigate}
+                elevated={elevated}
+                version={version}
+                storeHealth={storeHealth}
+              />
+            </div>
+          )}
+          {page === "processes" && <Processes elevated={elevated} />}
+          {page === "startup" && <Startup />}
+          {page === "services" && <Services />}
+          {/* Setup, Tweaks and Interrupts stay mounted after the first visit so an apply in progress survives switching pages. */}
+          {visited.has("setup") && (
+            <div hidden={page !== "setup"}>
+              <Setup
+                restartDisabled={tweaksBusy}
+                onNavigate={(p) => {
+                  if (p === "tweaks") setPresetsRequest(Date.now());
+                  goTo(p);
+                }}
+              />
+            </div>
+          )}
+          {page === "specs" && <Specs />}
+          {page === "usb" && <Usb />}
+          {page === "network" && <Network />}
+          {visited.has("tweaks") && (
+            <div hidden={page !== "tweaks"}>
+              <Tweaks presetsRequest={presetsRequest} active={page === "tweaks"} onBusyChange={setTweaksBusy} />
+            </div>
+          )}
+          {page === "security" && <Security />}
+          {visited.has("interrupts") && (
+            <div hidden={page !== "interrupts"}>
+              <Interrupts />
+            </div>
+          )}
+          {/* Stays mounted so a running scan and its results survive switching pages. */}
+          <div hidden={page !== "storage"}>
+            <Storage />
           </div>
-        )}
-        {page === "processes" && <Processes elevated={elevated} />}
-        {page === "startup" && <Startup />}
-        {page === "services" && <Services />}
-        {/* Setup, Tweaks and Interrupts stay mounted after the first visit so an apply in progress survives switching pages. */}
-        {visited.has("setup") && (
-          <div hidden={page !== "setup"}>
-            <Setup
-              restartDisabled={tweaksBusy}
-              onNavigate={(p) => {
-                if (p === "tweaks") setPresetsRequest(Date.now());
-                goTo(p);
-              }}
-            />
+          <div hidden={page !== "cleanup"}>
+            <Cleanup />
           </div>
-        )}
-        {page === "specs" && <Specs />}
-        {page === "usb" && <Usb />}
-        {page === "network" && <Network />}
-        {visited.has("tweaks") && (
-          <div hidden={page !== "tweaks"}>
-            <Tweaks presetsRequest={presetsRequest} active={page === "tweaks"} onBusyChange={setTweaksBusy} />
+          {page === "settings" && (
+            <Settings settings={settings} loadError={settingsError} onRetry={loadSettings} version={version} elevated={elevated} />
+          )}
+          {/* Stays mounted so a running update check survives switching pages. */}
+          <div hidden={page !== "updates"}>
+            <Updates active={page === "updates"} />
           </div>
-        )}
-        {page === "security" && <Security />}
-        {visited.has("interrupts") && (
-          <div hidden={page !== "interrupts"}>
-            <Interrupts />
-          </div>
-        )}
-        {/* Stays mounted so a running scan and its results survive switching pages. */}
-        <div hidden={page !== "storage"}>
-          <Storage />
-        </div>
-        <div hidden={page !== "cleanup"}>
-          <Cleanup />
-        </div>
-        {page === "settings" && (
-          <Settings settings={settings} loadError={settingsError} onRetry={loadSettings} version={version} elevated={elevated} />
-        )}
-        {/* Stays mounted so a running update check survives switching pages. */}
-        <div hidden={page !== "updates"}>
-          <Updates active={page === "updates"} />
         </div>
       </main>
       <DisplayConfirmHost />

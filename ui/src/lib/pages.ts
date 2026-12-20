@@ -19,7 +19,10 @@ export type PageGroup = "everyday" | "system" | "advanced" | "app";
 
 export type PageMeta = { id: Exclude<Page, "dashboard">; label: string; description: string; group: PageGroup };
 
-export const HOME_LABEL = "Home";
+export const OVERVIEW_LABEL = "Overview";
+export const OVERVIEW_DESCRIPTION = "Your PC at a glance.";
+
+export type TabItem = { id: Page; label: string; description: string; group: PageGroup | "overview" };
 
 export const GROUPS: { id: PageGroup; title: string }[] = [
   { id: "everyday", title: "Everyday" },
@@ -28,7 +31,7 @@ export const GROUPS: { id: PageGroup; title: string }[] = [
   { id: "app", title: "App" },
 ];
 
-// Order rule: most used / least technical first, most technical last; Settings always last. Home pins some tiles first (dashboardModel.homeLayout); the rest follow this order.
+// Order rule: most used / least technical first, most technical last; Settings always last. Overview pins some tiles first (dashboardModel.homeLayout); the rest follow this order.
 export const PAGES: PageMeta[] = [
   { id: "setup", group: "everyday", label: "Setup", description: "Checklist for a fresh Windows install." },
   { id: "updates", group: "everyday", label: "Updates", description: "Check Windows Update and driver updates." },
@@ -47,10 +50,44 @@ export const PAGES: PageMeta[] = [
 ];
 
 export function pageLabel(p: Page): string {
-  if (p === "dashboard") return HOME_LABEL;
+  if (p === "dashboard") return OVERVIEW_LABEL;
   return PAGES.find((m) => m.id === p)?.label ?? p;
 }
 
 export function pagesInGroup(g: PageGroup): PageMeta[] {
   return PAGES.filter((m) => m.group === g);
+}
+
+/** Overview first, then PAGES in their existing order. */
+export const TABS: TabItem[] = [
+  { id: "dashboard", label: OVERVIEW_LABEL, description: OVERVIEW_DESCRIPTION, group: "overview" },
+  ...PAGES.map((m): TabItem => ({ id: m.id, label: m.label, description: m.description, group: m.group })),
+];
+
+/** Pages whose root fills the content height and scrolls inside itself. Empty for now. */
+export const FILL_PAGES: ReadonlySet<Page> = new Set<Page>();
+
+export function isFillPage(p: Page): boolean {
+  return FILL_PAGES.has(p);
+}
+
+/**
+ * How many leading tabs are shown in the bar. widths[i] is tab i's full width including the group separator drawn before it.
+ * All tabs fit when sum(widths) + gap * (widths.length - 1) <= available: return widths.length (no More button).
+ * Otherwise return the largest n >= 1 with sum(widths[0..n)) + gap * n + moreWidth <= available; never less than 1.
+ */
+export function fitTabs(widths: number[], available: number, moreWidth: number, gap: number): number {
+  const count = widths.length;
+  if (count === 0) return 0;
+  let total = 0;
+  for (const w of widths) total += w;
+  if (total + gap * (count - 1) <= available) return count;
+  let best = 1;
+  let used = 0;
+  for (let i = 0; i < count; i++) {
+    used += widths[i];
+    if (used + gap * (i + 1) + moreWidth <= available) best = i + 1;
+    else break;
+  }
+  return best;
 }

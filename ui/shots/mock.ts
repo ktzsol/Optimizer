@@ -1,0 +1,821 @@
+// Dev-only screenshot harness: a mocked Tauri backend, deterministic fixtures, a step driver and a
+// horizontal-scroll audit. Loaded by ui/shots/index.html before the real UI (ui/src/main.tsx), so the
+// app renders unchanged. Never imported by the app itself; the harness is outside tsconfig `include`.
+//
+// URL contract (see capture.mjs for the runner):
+//   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1
+// Steps: nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | wait:<ms>
+// When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>' and, on a failed step, data-shots-error.
+
+import type {
+  AppSettings,
+  CleanupCategoryInfo,
+  CleanupProgress,
+  CpuTopology,
+  DefragStatus,
+  DramTimings,
+  DriveInfo,
+  HardwareInventory,
+  InterruptInventory,
+  JournalEntry,
+  NetAdapter,
+  NetworkStatus,
+  PingResponse,
+  ProcessInfo,
+  SecurityGuideEntry,
+  SecurityStatus,
+  ServiceInfo,
+  ServiceStartType,
+  ServiceStatus,
+  ServicesList,
+  StoreHealth,
+  SystemLoad,
+  SystemSpecs,
+  TweakInfo,
+  TweakList,
+  UpdateCheckProgress,
+  VendorHints,
+} from "../src/bindings";
+import { PAGES } from "../src/lib/pages";
+
+// ---------------------------------------------------------------------------------------------
+// Options from the URL
+// ---------------------------------------------------------------------------------------------
+
+const params = new URLSearchParams(window.location.search);
+const STEPS_RAW = params.get("steps") ?? "";
+const SCHEME = params.get("scheme") === "dark" ? "dark" : "light";
+const ELEVATED = params.get("elevated") !== "0";
+
+// ---------------------------------------------------------------------------------------------
+// Deterministic data helpers
+// ---------------------------------------------------------------------------------------------
+
+/** Fixed-seed PRNG (mulberry32): the only source of "random" values in the fixtures. */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const GB = 1024 ** 3;
+/** 2026-03-14 10:30:00 UTC; every fixture date is relative to this. */
+const BASE_TIME = 1773484200;
+
+// ---------------------------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------------------------
+
+const THREADS = 16;
+
+function buildLoad(): SystemLoad {
+  const r = rng(11);
+  const history: number[][] = [];
+  const base = Array.from({ length: THREADS }, (_, i) => (i < 4 ? 55 : i < 8 ? 30 : 8 + (i % 5) * 4));
+  for (let s = 0; s < 30; s++) {
+    history.push(base.map((b) => Math.round(Math.min(100, Math.max(0, b + (r() - 0.5) * 40)) * 10) / 10));
+  }
+  return {
+    cpuPercent: 31.4,
+    memoryUsedBytes: Math.round(18.6 * GB),
+    memoryTotalBytes: 32 * GB,
+    uptimeSecs: 3 * 86400 + 7 * 3600 + 22 * 60,
+    gpuPercent: 42,
+    gpuSupported: true,
+    cpuMhz: 4650,
+    cpuTempC: 61,
+    gpuMhz: 2310,
+    gpuTempC: 54,
+    gpuVramUsedBytes: Math.round(6.2 * GB),
+    gpuVramTotalBytes: 16 * GB,
+    cpuThreadHistory: history,
+    gpuMemMhz: 1750,
+    cpuPowerW: 88,
+    gpuPowerW: 142,
+  };
+}
+
+function buildProcesses(): ProcessInfo[] {
+  const names = [
+    "System", "svchost.exe", "explorer.exe", "dwm.exe", "msedge.exe", "chrome.exe", "Code.exe", "steam.exe", "steamwebhelper.exe",
+    "Discord.exe", "spoolsv.exe", "audiodg.exe", "RuntimeBroker.exe", "SearchHost.exe", "TextInputHost.exe", "ctfmon.exe",
+    "OneDrive.exe", "nvcontainer.exe", "NVDisplay.Container.exe", "RtkAudUService64.exe", "WmiPrvSE.exe", "conhost.exe",
+    "taskhostw.exe", "sihost.exe", "lsass.exe", "services.exe", "winlogon.exe", "csrss.exe", "smss.exe", "fontdrvhost.exe",
+    "Spotify.exe", "obs64.exe", "Notepad.exe", "WindowsTerminal.exe", "powershell.exe", "node.exe", "cargo.exe", "rustc.exe",
+    "SecurityHealthSystray.exe", "MsMpEng.exe", "NisSrv.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe",
+    "ApplicationFrameHost.exe", "backgroundTaskHost.exe", "dllhost.exe", "WUDFHost.exe", "unsecapp.exe", "updater.exe",
+    "helper_svc.exe", "gamebar.exe", "Widgets.exe", "PhoneExperienceHost.exe", "msiexec.exe", "SystemSettings.exe",
+    "LockApp.exe", "CompPkgSrv.exe", "SgrmBroker.exe", "MicrosoftEdgeUpdate.exe", "jusched.exe",
+  ];
+  const r = rng(23);
+  return names.map((name, i): ProcessInfo => {
+    const flagged = name === "helper_svc.exe" ? "high" : name === "updater.exe" ? "medium" : "low";
+    return {
+      pid: 4 + i * 148,
+      parentPid: i === 0 ? null : 4,
+      parentName: i === 0 ? null : "System",
+      name,
+      exePath: name === "System" ? null : `C:\\Windows\\System32\\${name}`,
+      user: i % 3 === 0 ? "NT AUTHORITY\\SYSTEM" : "DESKTOP-OPT\\player",
+      startTime: BASE_TIME - 3 * 86400 + i * 600,
+      cpuPercent: Math.round(r() * 60) / 10,
+      cpuAvgPercent: Math.round(r() * 40) / 10,
+      memoryBytes: Math.round((20 + r() * 700) * 1024 * 1024),
+      ioBytesPerSec: Math.round(r() * 200000),
+      signature:
+        flagged === "low"
+          ? { status: "signed", publisher: "Microsoft Windows", catalogSigned: false, microsoftRooted: true }
+          : { status: "unsigned", publisher: null, catalogSigned: false, microsoftRooted: false },
+      score: flagged === "high" ? 82 : flagged === "medium" ? 51 : Math.round(r() * 12),
+      risk: flagged,
+      reasons:
+        flagged === "low"
+          ? []
+          : [
+              { code: "unsigned", text: "The file is not signed.", weight: 25 },
+              { code: "path", text: "Runs from a user-writable folder.", weight: 30 },
+            ],
+    };
+  });
+}
+
+const SPECS: SystemSpecs = {
+  collectedAt: BASE_TIME,
+  cpu: {
+    name: "AMD Ryzen 7 7800X3D 8-Core Processor",
+    vendor: "AMD",
+    codename: "Raphael",
+    microarchitecture: "Zen 4",
+    socket: "AM5",
+    family: 25,
+    model: 97,
+    stepping: 2,
+    extFamily: 10,
+    extModel: 6,
+    cores: 8,
+    threads: 16,
+    performanceCores: null,
+    efficiencyCores: null,
+    l3Groups: 1,
+    caches: [
+      { level: 1, kind: "data", sizeBytes: 32768, count: 8 },
+      { level: 2, kind: "unified", sizeBytes: 1048576, count: 8 },
+      { level: 3, kind: "unified", sizeBytes: 100663296, count: 1 },
+    ],
+    baseMhz: 4200,
+    currentMhz: 4650,
+    busMhz: 100,
+    instructions: ["AVX2", "AVX-512", "SSE4.2"],
+  },
+  board: {
+    systemManufacturer: "Micro-Star International",
+    systemProduct: "MS-7E24",
+    boardManufacturer: "Micro-Star International Co., Ltd.",
+    boardProduct: "MAG B650 TOMAHAWK WIFI",
+    boardVersion: "1.0",
+    biosVendor: "American Megatrends International, LLC.",
+    biosVersion: "1.A30",
+    biosDate: "2025-08-12",
+    smbiosVersion: "3.7",
+  },
+  memory: {
+    installedBytes: 32 * GB,
+    usableBytes: 31.2 * GB,
+    memoryType: "DDR5",
+    ratedSpeedMts: 6000,
+    configuredSpeedMts: 6000,
+    slotsTotal: 4,
+    slotsUsed: 2,
+    modules: [0, 1].map((i) => ({
+      locator: `DIMM ${i === 0 ? "A2" : "B2"}`,
+      bankLocator: `BANK ${i}`,
+      manufacturer: "G.Skill",
+      partNumber: "F5-6000J3038F16GX2-TZ5RK",
+      sizeBytes: 16 * GB,
+      memoryType: "DDR5",
+      formFactor: "DIMM",
+      speedMts: 6000,
+      configuredSpeedMts: 6000,
+      rank: 2,
+      dataWidth: 64,
+      minVoltageMv: 1100,
+      maxVoltageMv: 1400,
+      configuredVoltageMv: 1350,
+    })),
+  },
+  gpus: [
+    {
+      name: "NVIDIA GeForce RTX 4080 SUPER",
+      vendor: "NVIDIA",
+      vendorId: 0x10de,
+      deviceId: 0x2702,
+      subsysId: 0x40a41458,
+      revision: 161,
+      dedicatedVramBytes: 16 * GB,
+      sharedMemoryBytes: 16 * GB,
+      driverVersion: "32.0.15.7270",
+      driverDate: "2025-10-02",
+      resolution: "2560x1440",
+      refreshHz: 165,
+    },
+  ],
+  disks: [
+    { model: "Samsung SSD 990 PRO 1TB", sizeBytes: 1000 * 1000 ** 3, mediaType: "SSD", busType: "NVMe", firmware: "4B2QJXD7" },
+    { model: "WD_BLACK SN850X 2000GB", sizeBytes: 2000 * 1000 ** 3, mediaType: "SSD", busType: "NVMe", firmware: "620331WD" },
+    { model: "WDC WD40EZAX-00C8UB0", sizeBytes: 4000 * 1000 ** 3, mediaType: "HDD", busType: "SATA", firmware: "01.01A01" },
+  ],
+  os: { name: "Microsoft Windows 11 Pro", version: "10.0.26300", build: "26300", architecture: "64-bit" },
+  warnings: [],
+};
+
+const TOPOLOGY: CpuTopology = {
+  logicalCount: THREADS,
+  groupCount: 1,
+  activeMask: 0xffff,
+  supported: true,
+  l3Groups: [{ mask: 0xffff, sizeBytes: 96 * 1024 * 1024, vCache: true }],
+  cores: Array.from({ length: 8 }, (_, i) => ({ mask: 3 * 4 ** i, efficiencyClass: 0 })),
+};
+
+const DRAMTIMINGS: DramTimings = {
+  status: "ok",
+  detail: null,
+  pawnioVersion: "2.0.1",
+  ddr: "DDR5",
+  dataRateMts: 6000,
+  mclkMhz: 3000,
+  channelsEnabled: 2,
+  channelsDiffer: false,
+  timings: {
+    cl: 30, rcdRd: 38, rcdWr: 38, rp: 38, ras: 96, rc: 134, rrdS: 8, rrdL: 12, faw: 32, wtrS: 4, wtrL: 16, wr: 48, rtp: 12,
+    cwl: 28, rdrdScl: 4, wrwrScl: 4, cke: 8, refi: 11700, rfc: 630, rfc2: 390, rfc4: null, rfcSb: 312, gdm: true, cmd2t: false,
+    powerDown: false, bankGroupSwap: true,
+  },
+  controller: "AMD Zen 4 UMC",
+  verified: true,
+  rawRegisters: [],
+};
+
+const DRIVES: DriveInfo[] = [
+  {
+    id: "C:", label: "Windows", fs: "NTFS", kind: "fixed", media: "ssd", total: 930 * GB, free: 352 * GB, used: 578 * GB,
+    isSystem: true, scannable: true, notScannableReason: null,
+  },
+  {
+    id: "D:", label: "Games", fs: "NTFS", kind: "fixed", media: "ssd", total: 1862 * GB, free: 111 * GB, used: 1751 * GB,
+    isSystem: false, scannable: true, notScannableReason: null,
+  },
+  {
+    id: "E:", label: "Backup", fs: "NTFS", kind: "fixed", media: "hdd", total: 3726 * GB, free: 1510 * GB, used: 2216 * GB,
+    isSystem: false, scannable: true, notScannableReason: null,
+  },
+];
+
+const GUIDE_TITLES: [string, string][] = [
+  ["secure_boot", "Secure Boot"],
+  ["tpm", "TPM 2.0"],
+  ["vbs", "Memory integrity (VBS)"],
+  ["defender", "Microsoft Defender real-time protection"],
+  ["firewall", "Windows Firewall"],
+  ["smartscreen", "SmartScreen"],
+  ["cpu_mitigations", "CPU vulnerability mitigations"],
+  ["uac", "User Account Control"],
+];
+
+const SECURITY_GUIDE: SecurityGuideEntry[] = GUIDE_TITLES.map(([id, title]) => ({
+  id,
+  title,
+  whatItDoes: `${title} protects the PC from a class of attacks.`,
+  whereToFind: "Settings > Privacy & security > Windows Security.",
+  ifOffGain: "A small performance gain in some games.",
+  ifOffCost: "The PC is easier to attack.",
+  alternative: null,
+  performance: id === "vbs" ? { estimate: "1-5% in some games", why: "Hypervisor overhead." } : null,
+  anticheats: id === "secure_boot" ? [{ name: "Vanguard", wantsOn: true, note: null }] : [],
+}));
+
+const SECURITY_STATUS: SecurityStatus[] = GUIDE_TITLES.map(([id]) => ({
+  id,
+  state: id === "vbs" || id === "smartscreen" ? "off" : "on",
+  detail: null,
+  hardwareFix: id === "cpu_mitigations" ? { level: "full", summary: "Fixed in silicon." } : null,
+}));
+
+function buildTweaks(): TweakInfo[] {
+  const cats = ["privacy", "ui", "performance", "gaming", "apps", "updates", "features", "network"] as const;
+  const out: TweakInfo[] = [];
+  for (let i = 0; i < 40; i++) {
+    const status = i % 3 === 0 ? "applied" : "notApplied";
+    const partial = i === 7;
+    const na = i === 39;
+    out.push({
+      id: `tweak.t${String(i).padStart(2, "0")}`,
+      category: cats[i % cats.length],
+      title: `Sample tweak ${i + 1}`,
+      effect: "Changes one Windows setting.",
+      risk: i % 5 === 0 ? "moderate" : "safe",
+      tradeoff: null,
+      note: null,
+      restart: "none",
+      source: "documented",
+      status: na ? "notApplicable" : partial ? "partial" : status,
+      notApplicableReason: na ? "Needs a newer Windows build." : null,
+      changedByApp: status === "applied",
+      drifted: false,
+      setOutside: false,
+      policyOverride: null,
+      applyBlocked: null,
+      revertBlocked: null,
+      defaultDiffers: false,
+      restoredDefault: false,
+      setsPolicy: false,
+      conflictsWith: [],
+      ops: [],
+    });
+  }
+  return out;
+}
+
+const TWEAKS: TweakList = {
+  tweaks: buildTweaks(),
+  build: 26300,
+  elevated: ELEVATED,
+  otherAccount: false,
+  management: { domainJoined: false, mdmEnrolled: false },
+};
+
+function journal(kind: string, targetId: string, detail: string, daysAgo: number, id: number): JournalEntry {
+  const at = BASE_TIME - daysAgo * 86400;
+  return { id, at, kind, targetId, detail, status: "ok", finishedAt: at + 4, message: null };
+}
+
+const CLEANUPS: JournalEntry[] = [
+  journal("cleanup.run", "plan-1", "Temporary files, Browser caches", 2, 1),
+  journal("cleanup.run", "plan-2", "Windows Update cache", 9, 2),
+];
+const STARTUP_CHANGES: JournalEntry[] = [
+  journal("startup.disable", "run-spotify", "Disabled Spotify (was enabled)", 4, 11),
+  journal("startup.disable", "run-teams", "Disabled Teams (was enabled)", 11, 12),
+];
+const TWEAK_HISTORY: JournalEntry[] = [
+  journal("tweaks.apply", "tweak.t00", "Applied Sample tweak 1", 1, 21),
+  journal("tweaks.apply", "tweak.t03", "Applied Sample tweak 4", 1, 22),
+  journal("tweaks.revert", "tweak.t06", "Reverted Sample tweak 7", 6, 23),
+];
+const INTERRUPT_HISTORY: JournalEntry[] = [journal("interrupts.msi", "PCI\\VEN_10DE&DEV_2702", "MSI on for the GPU", 3, 31)];
+
+function adapter(partial: Partial<NetAdapter> & { ifIndex: number; name: string }): NetAdapter {
+  return {
+    description: "Realtek Gaming 2.5GbE Family Controller",
+    kind: "ethernet",
+    hardware: true,
+    connected: true,
+    receiveBps: 1_000_000_000,
+    transmitBps: 1_000_000_000,
+    mac: "AA-BB-CC-DD-EE-01",
+    mtu: 1500,
+    ipv4: ["192.168.2.10/24"],
+    ipv6: ["fe80::1/64"],
+    gateways: ["192.168.2.1"],
+    dnsServers: ["1.1.1.1", "1.0.0.1"],
+    dnsDoh: ["1.1.1.1", "1.0.0.1"],
+    dnsSuffix: null,
+    dhcpEnabled: true,
+    dhcpServer: "192.168.2.1",
+    metric: 25,
+    bytesReceived: 48_000_000_000,
+    bytesSent: 6_000_000_000,
+    errorsIn: 0,
+    errorsOut: 0,
+    discardsIn: 0,
+    discardsOut: 0,
+    wifi: null,
+    wifiNote: null,
+    ...partial,
+  };
+}
+
+const NETWORK: NetworkStatus = {
+  adapters: [adapter({ ifIndex: 12, name: "Ethernet" })],
+  primaryIfIndex: 12,
+  connectivity: "internetAccess",
+  metered: false,
+  uplinkIfIndex: 12,
+  vpn: null,
+};
+
+const CLEANUP_CATEGORIES: CleanupCategoryInfo[] = [
+  ["temp", "Temporary files", "Files apps left in the temp folders.", false],
+  ["browser", "Browser caches", "Cached pages and images of installed browsers.", false],
+  ["thumbs", "Thumbnail cache", "Explorer's picture previews.", false],
+  ["wu", "Windows Update cache", "Downloaded update files that are already installed.", true],
+  ["logs", "Windows logs", "Old setup and error logs.", true],
+  ["dumps", "Crash dumps", "Memory dumps written after a crash.", true],
+  ["delivery", "Delivery Optimization", "Update files shared with other PCs.", true],
+].map(([id, name, description, needsAdmin]) => ({
+  id: id as string,
+  name: name as string,
+  description: description as string,
+  needsAdmin: needsAdmin as boolean,
+  available: !(needsAdmin as boolean) || ELEVATED,
+  unavailableReason: !(needsAdmin as boolean) || ELEVATED ? null : "Needs administrator rights.",
+  reportsFiles: true,
+}));
+
+const CLEANUP_IDLE: CleanupProgress = {
+  state: "idle", planId: null, current: null, filesDeleted: 0, bytesFreed: 0, results: [], error: null,
+};
+
+const SETTINGS: AppSettings = { allowedHosts: ["nvidia.com", "api.nvidia.com"] };
+const STORE_HEALTH: StoreHealth = { kind: "ok" };
+const PING: PingResponse = { message: "pong", appVersion: "0.8.3", isElevated: ELEVATED };
+const DEFRAG_IDLE: DefragStatus | null = null;
+
+const INVENTORY: HardwareInventory = {
+  collectedAt: BASE_TIME,
+  os: { caption: "Microsoft Windows 11 Pro", version: "10.0.26300", build: "26300" },
+  system: { manufacturer: "Micro-Star International", model: "MS-7E24" },
+  board: { manufacturer: "Micro-Star International Co., Ltd.", product: "MAG B650 TOMAHAWK WIFI", version: "1.0" },
+  bios: { manufacturer: "American Megatrends International, LLC.", version: "1.A30", releaseDate: "2025-08-12" },
+  cpus: [{ name: "AMD Ryzen 7 7800X3D 8-Core Processor", manufacturer: "AuthenticAMD", cores: 8, logicalProcessors: 16 }],
+  gpus: [{ name: "NVIDIA GeForce RTX 4080 SUPER", vendor: "NVIDIA", driverVersion: "32.0.15.7270", driverDate: "2025-10-02" }],
+  drivers: [],
+  windowsUpdateLastSearch: "2026-03-13 18:02",
+  warnings: [],
+};
+
+const VENDOR_HINTS: VendorHints = {
+  online: false,
+  hints: [
+    {
+      id: "gpu:0", component: "gpu", device: "NVIDIA GeForce RTX 4080 SUPER", vendor: "NVIDIA", installed: "572.70", installedDate: "2025-10-02",
+      latest: null, latestDate: null, status: "unknown", linkLabel: "nvidia.com", note: null, checkedAt: null,
+    },
+  ],
+};
+
+const UPDATE_IDLE: UpdateCheckProgress = { checkId: 1, state: "done", elapsedSecs: 4, items: [], truncated: false, error: null };
+
+const INTERRUPTS: InterruptInventory = { devices: [], warnings: [], scannedAt: BASE_TIME, durationMs: 120, elevated: ELEVATED };
+
+// --- Services -------------------------------------------------------------------------------
+
+const SVC_LONG =
+  "Provides infrastructure support for applications that need to coordinate with other system components. If this service is stopped or disabled, several features may stop working and dependent services may fail to start.";
+
+function buildServices(): ServiceInfo[] {
+  const r = rng(77);
+  const fixed: [string, string, string | null][] = [
+    ["AudioEndpointBuilder", "Windows Audio Endpoint Builder", "Manages audio devices for the Windows Audio service."],
+    ["Audiosrv", "Windows Audio", "Manages audio for Windows-based programs. " + SVC_LONG],
+    ["BDESVC", "BitLocker Drive Encryption Service", "BDESVC hosts the BitLocker Drive Encryption service. BitLocker Drive Encryption provides secure startup for the operating system, as well as full volume encryption for OS, fixed or removable volumes."],
+    ["BFE", "Base Filtering Engine", "The Base Filtering Engine (BFE) is a service that manages firewall and Internet Protocol security (IPsec) policies."],
+    ["Dhcp", "DHCP Client", "Registers and updates IP addresses and DNS records for this computer."],
+    ["Dnscache", "DNS Client", "The DNS Client service (dnscache) caches Domain Name System (DNS) names and registers the full computer name for this computer."],
+    ["EventLog", "Windows Event Log", "This service manages events and event logs."],
+    ["LanmanServer", "Server", "Supports file, print, and named-pipe sharing over the network for this computer."],
+    ["LanmanWorkstation", "Workstation", "Creates and maintains client network connections to remote servers using the SMB protocol."],
+    ["MpsSvc", "Windows Defender Firewall", "Windows Defender Firewall helps protect your computer by preventing unauthorized users from gaining access to your computer through the Internet or a network."],
+    ["NlaSvc", "Network Location Awareness", "Collects and stores configuration information for the network and notifies programs when this information is modified."],
+    ["PlugPlay", "Plug and Play", "Enables a computer to recognize and adapt to hardware changes with little or no user input."],
+    ["Power", "Power", "Manages power policy and power policy notification delivery."],
+    ["ProfSvc", "User Profile Service", "This service is responsible for loading and unloading user profiles."],
+    ["RpcSs", "Remote Procedure Call (RPC)", "The RPCSS service is the Service Control Manager for COM and DCOM servers."],
+    ["Spooler", "Print Spooler", "This service spools print jobs and handles interaction with the printer."],
+    ["SysMain", "SysMain", "Maintains and improves system performance over time."],
+    ["Themes", "Themes", "Provides user experience theme management."],
+    ["W32Time", "Windows Time", "Maintains date and time synchronization on all clients and servers in the network."],
+    ["WSearch", "Windows Search", "Provides content indexing, property caching, and search results for files, e-mail, and other content."],
+    ["WinDefend", "Microsoft Defender Antivirus Service", "Helps protect users from malware and other potentially unwanted software."],
+    ["wuauserv", "Windows Update", "Enables the detection, download, and installation of updates for Windows and other programs."],
+    ["whesvc", "Windows Health and Optimized Experiences Service", "Provides support for Windows health and optimized experiences."],
+    ["cbdhsvc_8cf16", "Clipboard User Service_8cf16", "This user service is used for Clipboard scenarios."],
+    ["WpnUserService_8cf16", "Windows Push Notifications User Service_8cf16", "This service hosts Windows notification platform which provides support for local and push notifications."],
+    ["NVDisplay.ContainerLocalSystem", "NVIDIA Display Container LS", "Container service for NVIDIA root features."],
+    ["SteamClientService", "Steam Client Service", "Steam Client Service monitors and updates the Steam client."],
+  ];
+  const stems = ["Cert", "Net", "Sys", "Win", "Dev", "App", "Sec", "Data", "Disk", "Time", "Task", "Mobile", "Cloud", "Media", "Shell"];
+  const tails = ["Broker", "Host", "Manager", "Provider", "Helper", "Monitor", "Agent", "Coordinator", "Gateway", "Service"];
+  const statuses: ServiceStatus[] = ["running", "running", "running", "stopped", "stopped", "stopped", "startPending", "stopPending"];
+  const starts: ServiceStartType[] = ["automatic", "automaticDelayed", "manual", "manual", "manual", "disabled"];
+  const list: ServiceInfo[] = [];
+  let pid = 1100;
+  const add = (name: string, displayName: string, description: string | null) => {
+    const status = r() < 0.4 ? "running" : statuses[Math.floor(r() * statuses.length)];
+    const hasPid = status === "running" || status === "stopPending";
+    if (hasPid) pid += 4 + Math.floor(r() * 90) * 4;
+    list.push({
+      name,
+      displayName,
+      description,
+      status,
+      pid: hasPid ? pid : null,
+      startType: starts[Math.floor(r() * starts.length)],
+      canStop: status === "running",
+      userInstance: name.includes("_"),
+      managedBy: null,
+      startTypeBlockedReason: null,
+    });
+  };
+  for (const [name, display, desc] of fixed) add(name, display, desc);
+  let i = 0;
+  while (list.length < 150) {
+    const stem = stems[Math.floor(r() * stems.length)];
+    const tail = tails[Math.floor(r() * tails.length)];
+    const n = `${stem}${tail}${i % 7 === 0 ? "Svc" : ""}`;
+    if (list.some((s) => s.name === n)) {
+      i++;
+      continue;
+    }
+    const long = i % 4 === 0;
+    add(n, `${stem === "Win" ? "Windows" : stem} ${tail} Service`, i % 11 === 0 ? null : long ? SVC_LONG : `Handles ${stem.toLowerCase()} ${tail.toLowerCase()} requests.`);
+    i++;
+  }
+  // Deterministic overrides for the cases a review wants to see.
+  const by = (n: string) => list.find((s) => s.name === n)!;
+  by("Audiosrv").status = "running";
+  by("Audiosrv").startType = "automatic";
+  by("Audiosrv").canStop = true;
+  by("BDESVC").managedBy = "Turn off BitLocker background service";
+  by("BDESVC").startType = "manual";
+  by("Spooler").managedBy = "Turn off Print Spooler";
+  by("Spooler").startType = "disabled";
+  by("Spooler").status = "stopped";
+  by("Spooler").pid = null;
+  by("Spooler").canStop = false;
+  by("Spooler").startTypeBlockedReason = "The tweak \u201cTurn off Print Spooler\u201d is applied; revert it on the Tweaks page to change this.";
+  by("whesvc").managedBy = "Turn off Windows Health and Optimized Experiences";
+  by("SysMain").status = "running";
+  by("SysMain").startType = "automatic";
+  by("SysMain").canStop = true;
+  by("W32Time").status = "startPending";
+  by("wuauserv").status = "stopPending";
+  by("wuauserv").pid = by("wuauserv").pid ?? 8812;
+  list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return list;
+}
+
+const SERVICES = buildServices();
+
+// ---------------------------------------------------------------------------------------------
+// IPC mock
+// ---------------------------------------------------------------------------------------------
+
+type Handler = (args: Record<string, unknown> | undefined) => unknown;
+
+const LOAD = buildLoad();
+const PROCESSES = buildProcesses();
+
+const HANDLERS: Record<string, Handler> = {
+  ping: () => PING,
+  store_health: () => STORE_HEALTH,
+  get_settings: () => SETTINGS,
+  system_load: () => LOAD,
+  list_processes: () => PROCESSES,
+  system_specs: () => SPECS,
+  cpu_topology: () => TOPOLOGY,
+  security_guide: () => SECURITY_GUIDE,
+  security_status: () => SECURITY_STATUS,
+  list_drives: () => DRIVES,
+  list_tweaks: () => TWEAKS,
+  recent_cleanups: () => CLEANUPS,
+  recent_startup_changes: () => STARTUP_CHANGES,
+  tweak_history: () => TWEAK_HISTORY,
+  interrupt_history: () => INTERRUPT_HISTORY,
+  dram_timings: () => DRAMTIMINGS,
+  defrag_status: () => DEFRAG_IDLE,
+  network_status: () => NETWORK,
+  list_cleanup_categories: () => CLEANUP_CATEGORIES,
+  cleanup_status: () => CLEANUP_IDLE,
+  hardware_inventory: () => INVENTORY,
+  vendor_hints: () => VENDOR_HINTS,
+  update_check_status: () => UPDATE_IDLE,
+  list_interrupt_devices: () => INTERRUPTS,
+  ethernet_settings: () => ({ adapters: [] }),
+  usb_watch_active: () => true,
+  list_services: (): ServicesList => ({ services: SERVICES, elevated: ELEVATED }),
+  control_service: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
+  set_service_start_type: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
+  // Event plugin.
+  "plugin:event|listen": () => ++eventId,
+  "plugin:event|unlisten": () => null,
+};
+
+let eventId = 1000;
+let callbackId = 1;
+const callbacks = new Map<number, (data: unknown) => void>();
+let inflight = 0;
+let lastActivity = performance.now();
+
+function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
+  const handler = HANDLERS[cmd];
+  inflight++;
+  lastActivity = performance.now();
+  return new Promise((resolve, reject) => {
+    window.setTimeout(() => {
+      try {
+        if (!handler) {
+          console.warn(`not mocked: ${cmd}`);
+          reject(`not mocked: ${cmd}`);
+        } else {
+          Promise.resolve(handler(args)).then(resolve, reject);
+        }
+      } catch (e) {
+        reject(e);
+      } finally {
+        inflight--;
+        lastActivity = performance.now();
+      }
+    }, cmd.length % 21); // 0-20 ms, deterministic per command
+  });
+}
+
+type TauriWindow = Window & {
+  __TAURI_INTERNALS__?: unknown;
+  __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown;
+};
+const w = window as TauriWindow;
+w.__TAURI_INTERNALS__ = {
+  invoke: mockInvoke,
+  transformCallback(cb: (data: unknown) => void) {
+    const id = callbackId++;
+    callbacks.set(id, cb);
+    return id;
+  },
+  unregisterCallback(id: number) {
+    callbacks.delete(id);
+  },
+  convertFileSrc: (p: string) => p,
+  metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+};
+w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+// ---------------------------------------------------------------------------------------------
+// Step driver and audit
+// ---------------------------------------------------------------------------------------------
+
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+const frame = () => new Promise<void>((r) => window.requestAnimationFrame(() => r()));
+
+/** Settled = no mocked call in flight for 150 ms (gives up after 5 s so a busy poll can't hang the run). */
+async function settle(): Promise<void> {
+  const start = performance.now();
+  for (;;) {
+    if (inflight === 0 && performance.now() - lastActivity >= 150) return;
+    if (performance.now() - start > 5000) return;
+    await sleep(25);
+  }
+}
+
+async function afterAction(): Promise<void> {
+  await frame();
+  await frame();
+  await sleep(0);
+  await settle();
+}
+
+function visible(el: Element): boolean {
+  return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+}
+
+function need<T extends Element>(selector: string, what = selector): T {
+  const el = document.querySelector<T>(selector);
+  if (!el) throw new Error(`selector not found: ${what}`);
+  return el;
+}
+
+function labelOf(id: string): string {
+  return PAGES.find((p) => p.id === id)?.label ?? id;
+}
+
+async function navTo(id: string): Promise<void> {
+  const direct = document.querySelector<HTMLElement>(`[data-page="${id}"]`);
+  if (direct && visible(direct)) {
+    direct.click();
+    return;
+  }
+  const more = document.querySelector<HTMLElement>("[data-tabs-more]");
+  if (more) {
+    more.click();
+    await afterAction();
+    const label = labelOf(id);
+    const item = Array.from(document.querySelectorAll<HTMLElement>('.ctx-menu [role="menuitemradio"]')).find(
+      (e) => (e.textContent ?? "").trim() === label,
+    );
+    if (!item) throw new Error(`nav:${id}: no "${label}" entry in the tabs overflow menu`);
+    item.click();
+    return;
+  }
+  if (id === "dashboard") {
+    const back = document.querySelector<HTMLElement>('button[aria-label="Back to Home"]');
+    if (back) back.click();
+    return; // Legacy shell without that button: already on Home.
+  }
+  const card = document.querySelector<HTMLElement>(`[data-page-card="${id}"]`);
+  if (!card) throw new Error(`nav:${id}: no [data-page], [data-tabs-more] entry or [data-page-card] found`);
+  card.click();
+}
+
+function centre(el: Element): { x: number; y: number } {
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+function scrollParent(): HTMLElement {
+  let el: HTMLElement | null = Array.from(document.querySelectorAll("table thead")).find(visible)?.parentElement ?? null;
+  while (el) {
+    const oy = getComputedStyle(el).overflowY;
+    if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight) return el;
+    el = el.parentElement;
+  }
+  return need<HTMLElement>("main.content", "main.content (fallback scroller)");
+}
+
+async function runStep(step: string): Promise<void> {
+  const i = step.indexOf(":");
+  const kind = i < 0 ? step : step.slice(0, i);
+  const rest = i < 0 ? "" : step.slice(i + 1);
+  switch (kind) {
+    case "nav":
+      await navTo(rest);
+      break;
+    case "click":
+      need<HTMLElement>(rest).click();
+      break;
+    case "context": {
+      const el = need<HTMLElement>(rest);
+      const { x, y } = centre(el);
+      el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y }));
+      break;
+    }
+    case "scroll": {
+      const j = rest.lastIndexOf(":");
+      if (j < 0) throw new Error(`bad scroll step: ${step}`);
+      const sel = rest.slice(0, j);
+      const px = Number(rest.slice(j + 1));
+      if (!Number.isFinite(px)) throw new Error(`bad scroll offset: ${step}`);
+      (sel === "auto" ? scrollParent() : need<HTMLElement>(sel)).scrollTop = px;
+      break;
+    }
+    case "wait":
+      await sleep(Number(rest) || 0);
+      return;
+    default:
+      throw new Error(`unknown step: ${step}`);
+  }
+  await afterAction();
+}
+
+function shortPath(el: Element): string {
+  const parts: string[] = [];
+  let cur: Element | null = el;
+  for (let n = 0; cur && n < 4 && cur !== document.documentElement; n++, cur = cur.parentElement) {
+    let p = cur.tagName.toLowerCase();
+    if (cur.id) p += `#${cur.id}`;
+    else if (cur.classList.length) p += `.${Array.from(cur.classList).slice(0, 2).join(".")}`;
+    parts.unshift(p);
+  }
+  return cur === document.documentElement ? `html > ${parts.join(" > ")}` : parts.join(" > ");
+}
+
+type Offender = { sel: string; scrollWidth: number; clientWidth: number };
+
+function audit(): Offender[] {
+  const out: Offender[] = [];
+  const check = (el: Element, label?: string) => {
+    if (el.scrollWidth > el.clientWidth + 1) out.push({ sel: label ?? shortPath(el), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+  };
+  check(document.documentElement, "html");
+  check(document.body, "body");
+  for (const el of Array.from(document.body.querySelectorAll("*"))) {
+    const ox = getComputedStyle(el).overflowX;
+    if (ox === "auto" || ox === "scroll") check(el);
+  }
+  return out;
+}
+
+async function drive(): Promise<void> {
+  const root = document.documentElement;
+  root.dataset.shotsScheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  root.dataset.shotsWantScheme = SCHEME;
+  try {
+    while (!document.getElementById("root")?.hasChildNodes()) await sleep(20);
+    await afterAction();
+    for (const step of STEPS_RAW.split(";").map((s) => s.trim()).filter(Boolean)) await runStep(step);
+    await frame();
+    await frame();
+    root.dataset.hscroll = JSON.stringify(audit());
+  } catch (e) {
+    root.dataset.shotsError = e instanceof Error ? e.message : String(e);
+    root.dataset.hscroll = JSON.stringify(audit());
+  }
+  root.dataset.shotsReady = "1";
+}
+
+// Start once the app's own module has run (it is the next script) and React has had a chance to mount.
+window.addEventListener("load", () => void drive());

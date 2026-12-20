@@ -1,0 +1,375 @@
+// Dev-only screenshot runner. From the worktree root:
+//   node ui/shots/capture.mjs [--only <substring>] [--audit-only]
+//
+// Starts Vite for ui/ on its own port, drives headless Edge over CDP, loads /shots/index.html (the real UI
+// with a mocked Tauri backend, see mock.ts), writes PNGs of exact size to ui/shots/out/ and audits every
+// page for horizontal scroll bars (ui/shots/out/audit.json). Exit code 1 on any offender or error.
+//
+// --only <substring>   run only the SHOTS / AUDITS whose name contains the substring
+// --audit-only         run only AUDITS (no PNGs written)
+
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// ---------------------------------------------------------------------------------------------
+// What to capture. Plain data: add pages or shots by adding lines.
+//   steps: see mock.ts (nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | wait:<ms>)
+// ---------------------------------------------------------------------------------------------
+
+export const SHOTS = [
+  { name: "overview", steps: "nav:dashboard", width: 1400, height: 900 },
+  { name: "overview", steps: "nav:dashboard", width: 900, height: 560 },  { name: "services", steps: "nav:services", width: 1400, height: 900 },
+  { name: "services", steps: "nav:services", width: 900, height: 560 },
+  { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 1400, height: 900 },
+  { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 900, height: 560 },
+  { name: "services-menu", steps: "nav:services;context:.svc-row:nth-of-type(6)", width: 1400, height: 900 },
+  { name: "overview", steps: "nav:dashboard", width: 1400, height: 900, scheme: "dark" },
+  { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 900, height: 560, scheme: "dark" },
+  { name: "tabs-more", steps: "click:[data-tabs-more]", width: 900, height: 560 },
+  { name: "tabs-more", steps: "click:[data-tabs-more]", width: 1100, height: 720 },
+  { name: "tabs", steps: "", width: 1400, height: 900, scheme: "dark" },
+];
+
+export const AUDITS = [
+  { page: "dashboard", widths: [1400, 1100, 900, 640], height: 720 },
+  { page: "services", widths: [1400, 1100, 900, 640], height: 720 },
+];
+
+// ---------------------------------------------------------------------------------------------
+
+const PORT = 14311;
+const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const here = path.dirname(fileURLToPath(import.meta.url));
+const uiDir = path.resolve(here, "..");
+const outDir = path.join(here, "out");
+const origin = `http://127.0.0.1:${PORT}`;
+
+const args = process.argv.slice(2);
+const onlyIdx = args.indexOf("--only");
+const only = onlyIdx >= 0 ? (args[onlyIdx + 1] ?? "") : "";
+const auditOnly = args.includes("--audit-only");
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function killTree(child) {
+  if (!child || child.exitCode !== null || child.pid === undefined) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else child.kill("SIGKILL");
+}
+
+function portOpen(port) {
+  return new Promise((resolve) => {
+    const s = net.connect({ port, host: "127.0.0.1" });
+    s.once("connect", () => (s.destroy(), resolve(true)));
+    s.once("error", () => resolve(false));
+  });
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitFor(fn, what, ms) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch {
+      // keep trying
+    }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+// --- Vite ----------------------------------------------------------------------------------
+
+let vite = null;
+let viteLog = "";
+
+async function startVite() {
+  if (await portOpen(PORT)) {
+    throw new Error(`port ${PORT} is already in use; stop whatever is listening there and run again`);
+  }
+  let viteBin;
+  try {
+    const req = createRequire(path.join(uiDir, "package.json"));
+    viteBin = path.join(path.dirname(req.resolve("vite/package.json")), "bin", "vite.js");
+  } catch {
+    throw new Error("vite is not installed (looked up from ui/); run npm install at the repo root");
+  }
+  vite = spawn(process.execPath, [viteBin, "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: uiDir,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  vite.stdout.on("data", (d) => (viteLog += d));
+  vite.stderr.on("data", (d) => (viteLog += d));
+  let exited = false;
+  vite.once("exit", () => (exited = true));
+  await waitFor(
+    async () => {
+      if (exited) throw new Error(`vite exited early:\n${viteLog.slice(-1500)}`);
+      const r = await fetch(`${origin}/shots/index.html`);
+      return r.ok;
+    },
+    "Vite to answer",
+    60000,
+  ).catch((e) => {
+    if (exited) throw new Error(`vite exited early:\n${viteLog.slice(-1500)}`);
+    throw e;
+  });
+}
+
+// --- Edge + CDP ----------------------------------------------------------------------------
+
+let edge = null;
+let profileDir = null;
+let debugPort = 0;
+
+async function startEdge() {
+  if (!existsSync(EDGE)) throw new Error(`Microsoft Edge not found at ${EDGE}`);
+  debugPort = await freePort();
+  profileDir = mkdtempSync(path.join(os.tmpdir(), "optimizer-shots-"));
+  edge = spawn(
+    EDGE,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${debugPort}`,
+      "--remote-debugging-address=127.0.0.1",
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--disable-sync",
+      "--disable-features=msEdgeSidebarV2,Translate",
+      "about:blank",
+    ],
+    { stdio: "ignore", windowsHide: true },
+  );
+  edge.once("error", () => {});
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).ok, "Edge's debugging port", 30000);
+}
+
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = [];
+    this.ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id !== undefined) {
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(`${p.method}: ${msg.error.message}`));
+        else p.resolve(msg.result);
+      } else {
+        for (const l of this.listeners) l(msg);
+      }
+    });
+  }
+  open() {
+    return new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", () => resolve(), { once: true });
+      this.ws.addEventListener("error", () => reject(new Error("CDP websocket error")), { once: true });
+    });
+  }
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, method });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  on(fn) {
+    this.listeners.push(fn);
+  }
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      // already closed
+    }
+  }
+}
+
+function pngSize(buf) {
+  if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) throw new Error("not a PNG");
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+const unmocked = new Set();
+
+/** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
+async function runJob({ steps, width, height, scheme = "light", elevated = 1 }, wantPng) {
+  const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
+  const cdp = new Cdp(target.webSocketDebuggerUrl);
+  const notes = [];
+  try {
+    await cdp.open();
+    cdp.on((m) => {
+      if (m.method === "Runtime.consoleAPICalled" && m.params.type === "warning") {
+        const text = (m.params.args ?? []).map((a) => a.value ?? "").join(" ");
+        const hit = /not mocked: (\S+)/.exec(text);
+        if (hit) unmocked.add(hit[1]);
+      }
+      if (m.method === "Runtime.exceptionThrown") {
+        notes.push(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text ?? "page exception");
+      }
+    });
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated) })}`;
+    await cdp.send("Page.navigate", { url });
+    const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
+    await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
+    const data = JSON.parse(
+      await evalStr(
+        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
+      ),
+    );
+    let error = data.e;
+    if (!error && scheme === "dark" && data.s !== "dark") error = "prefers-color-scheme: dark did not apply";
+    const out = { hscroll: JSON.parse(data.h), error, notes };
+    if (wantPng) {
+      const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+      out.png = Buffer.from(shot.data, "base64");
+    }
+    return out;
+  } finally {
+    cdp.close();
+    await fetch(`http://127.0.0.1:${debugPort}/json/close/${target.id}`).catch(() => {});
+  }
+}
+
+// --- Main ----------------------------------------------------------------------------------
+
+function entries() {
+  const list = [];
+  if (!auditOnly) {
+    for (const s of SHOTS) {
+      const name = s.name + (s.scheme === "dark" ? "-dark" : "");
+      list.push({ label: `${name} ${s.width}x${s.height}`, name, job: s, png: true });
+    }
+  }
+  for (const a of AUDITS) {
+    for (const width of a.widths) {
+      const name = `audit-${a.page}`;
+      list.push({ label: `${name} ${width}x${a.height}`, name, job: { steps: `nav:${a.page}`, width, height: a.height }, png: false });
+    }
+  }
+  return only ? list.filter((e) => e.label.includes(only)) : list;
+}
+
+async function main() {
+  mkdirSync(outDir, { recursive: true });
+  const todo = entries();
+  if (todo.length === 0) throw new Error(`nothing matches --only "${only}"`);
+  await startVite();
+  await startEdge();
+
+  // Warm-up: the first load makes Vite pre-bundle dependencies and reload once; get that out of the way.
+  for (let i = 0; i < 2; i++) {
+    await runJob({ steps: "", width: 800, height: 600 }, false).catch(() => {});
+    await sleep(500);
+  }
+
+  const results = [];
+  for (const e of todo) {
+    const { width, height } = e.job;
+    const rec = { name: e.name, width, height, hscroll: [], error: null };
+    let status = "ok";
+    try {
+      const r = await runJob(e.job, e.png);
+      rec.hscroll = r.hscroll;
+      rec.error = r.error;
+      if (e.png && !r.error) {
+        const size = pngSize(r.png);
+        if (size.width !== width || size.height !== height) {
+          rec.error = `PNG is ${size.width}x${size.height}, expected ${width}x${height}`;
+        } else {
+          const dark = e.job.scheme === "dark" ? "-dark" : "";
+          writeFileSync(path.join(outDir, `${e.job.name}-${width}x${height}${dark}.png`), r.png);
+        }
+      }
+      if (rec.error) status = "ERROR";
+      else if (rec.hscroll.length > 0) status = "HSCROLL";
+      if (r.notes.length > 0 && status !== "ERROR") process.stdout.write(`  page exceptions: ${r.notes.slice(0, 2).join(" | ")}\n`);
+    } catch (err) {
+      rec.error = err instanceof Error ? err.message : String(err);
+      status = "ERROR";
+    }
+    results.push(rec);
+    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : "";
+    process.stdout.write(`${status.padEnd(7)} ${e.label}${extra}\n`);
+  }
+
+  writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(results, null, 2) + "\n");
+  if (unmocked.size > 0) process.stdout.write(`unmocked commands seen: ${[...unmocked].join(", ")}\n`);
+  const bad = results.filter((r) => r.error || r.hscroll.length > 0).length;
+  process.stdout.write(`${results.length - bad} of ${results.length} clean; audit written to ${path.relative(process.cwd(), path.join(outDir, "audit.json"))}\n`);
+  return bad > 0 ? 1 : 0;
+}
+
+/** Edge's launcher process exits at once and the real browser keeps running detached, so find it by its profile dir. */
+function killEdge() {
+  killTree(edge);
+  if (!profileDir) return;
+  if (process.platform === "win32") {
+    const script = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${path.basename(profileDir)}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+    spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: "ignore", windowsHide: true });
+  }
+}
+
+function cleanup() {
+  killEdge();
+  killTree(vite);
+  if (profileDir) {
+    // Edge needs a moment to release its files after being killed.
+    for (let i = 0; i < 10; i++) {
+      try {
+        rmSync(profileDir, { recursive: true, force: true });
+        break;
+      } catch {
+        spawnSync(process.execPath, ["-e", "setTimeout(()=>{},500)"]);
+      }
+    }
+  }
+}
+
+process.on("SIGINT", () => {
+  cleanup();
+  process.exit(130);
+});
+process.on("SIGTERM", () => {
+  cleanup();
+  process.exit(143);
+});
+
+let code = 1;
+try {
+  code = await main();
+} catch (err) {
+  process.stderr.write(`capture failed: ${err instanceof Error ? err.message : err}\n`);
+} finally {
+  cleanup();
+}
+process.exit(code);

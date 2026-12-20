@@ -1,0 +1,220 @@
+/* Reset, typography, and the window shell: tab bar and page area. */
+
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  font-family: var(--font);
+  font-size: var(--fs-m);
+  line-height: var(--lh);
+  color: var(--text);
+  background-color: var(--bg);
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-title);
+  font-weight: 700;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Shell ------------------------------------------------------------------------------------------------------- */
+
+.shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  height: 100vh;
+}
+
+/* The page scroller. No padding, so a sticky element with top: 0 sits flush with the top of the scroll area. */
+.content {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.content-inner {
+  min-width: 0;
+  padding: var(--page-pad) var(--page-pad-x) var(--sp-8);
+}
+
+/* Pages that fill the window height and scroll inside themselves. */
+.content[data-layout="fill"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.content[data-layout="fill"] .content-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- Tab bar ----------------------------------------------------------------------------------------------------- */
+
+.tabbar {
+  --tab-more-w: 116px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  min-width: 0;
+  height: var(--tabbar-h);
+  padding: 0 var(--sp-5);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Stretched to the bar's height with a little inline padding so focus rings are not cut by overflow. */
+.tabbar-tabs {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2);
+  margin: 0 calc(-1 * var(--sp-2));
+  overflow: hidden;
+}
+
+.tab {
+  flex: none;
+  height: var(--control-h);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-m);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  background: var(--hover);
+}
+
+.tab:active {
+  background: var(--pressed);
+}
+
+.tab[aria-selected="true"] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tab-overview {
+  height: 32px;
+  padding: 0 14px;
+  font-size: var(--fs-l);
+  font-weight: 600;
+}
+
+.tab-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 var(--sp-3);
+  background: var(--border);
+}
+
+.tab-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  width: var(--tab-more-w);
+  padding: 0 var(--sp-4);
+}
+
+.tab-more-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-more-chevron {
+  flex: none;
+}
+
+.tabbar-mode {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+}
+
+/* Hidden copy of every tab, used to measure natural widths. Zero size so it never widens the page. */
+.tabbar-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.tabbar-measure .tab {
+  font-weight: 600;
+}
+
+@media (max-width: 559px) {
+  .tabbar-mode {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

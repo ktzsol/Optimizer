@@ -1,0 +1,82 @@
+/* Design tokens. Colours keep the names and values the app always had; everything else is new in the UI overhaul. */
+
+:root {
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --text: #1f2328;
+  --muted: #656d76;
+  --border: #d0d7de;
+  --accent: #0969da;
+  --low: #1a7f37;
+  --low-bg: #dafbe1;
+  --medium: #9a6700;
+  --medium-bg: #fff8c5;
+  --high: #cf222e;
+  --high-bg: #ffebe9;
+
+  /* Derived, opaque surfaces: they follow the colour tokens above in both schemes. */
+  --surface-2: color-mix(in srgb, var(--bg) 65%, var(--surface)); /* inset fills: inputs, table header, segmented track */
+  --separator: color-mix(in srgb, var(--border) 60%, var(--surface)); /* hairlines inside groups and tables */
+  --hover: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --pressed: color-mix(in srgb, var(--text) 11%, var(--surface));
+  --selected: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --accent-contrast: #ffffff;
+
+  --font: system-ui, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+
+  --fs-xs: 11px;
+  --fs-s: 12px;
+  --fs-m: 13px;
+  --fs-l: 15px;
+  --fs-xl: 17px;
+  --fs-title: 22px;
+  --lh: 1.4;
+
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 6px;
+  --sp-4: 8px;
+  --sp-5: 12px;
+  --sp-6: 16px;
+  --sp-7: 20px;
+  --sp-8: 24px;
+  --sp-9: 32px;
+
+  --r-xs: 4px;
+  --r-s: 6px;
+  --r-m: 8px;
+  --r-l: 10px;
+  --r-pill: 999px;
+
+  --control-h: 28px;
+  --control-h-s: 22px;
+  --row-h: 36px;
+
+  --tabbar-h: 44px;
+  --page-pad: 20px;
+  --page-pad-x: 24px;
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 25%);
+
+  --z-sticky: 2;
+  --z-pop: 1000;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --border: #30363d;
+    --accent: #4493f8;
+    --low: #3fb950;
+    --low-bg: #12261e;
+    --medium: #d29922;
+    --medium-bg: #272115;
+    --high: #f85149;
+    --high-bg: #2d1214;
+    --accent-contrast: #0d1117;
+  }
+}
