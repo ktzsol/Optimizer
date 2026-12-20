@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
-//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | type:<css>|<text> | wait:<ms> | emit:displayConfirm | css:<rule>)
+//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | type:<css>|<text> | select:<css>|<value> | wait:<ms> | emit:displayConfirm | css:<rule>)
 // ---------------------------------------------------------------------------------------------
 
 // Storage and Cleanup flows, shared by shots and audits. The scan mock reports "running" once, then "done" 500 ms later.
@@ -65,6 +65,31 @@ const IM_DRIVES = `${IM_FILLED};click:[data-drive="E:"] input;show:.install-driv
 const IM_CONFIRM = `${IM_FILLED};click:[data-drive="F:"] input;click:.install-media .actions .button.primary;show:.dialog`;
 const IM_WRITE_RUN = `${IM_FILLED};click:[data-drive="E:"] input;click:.install-media .actions .button.primary;click:.dialog .button.primary`;
 const IM_WRITE = `${IM_WRITE_RUN};show:.install-progress`;
+
+// USB and Interrupts flows. The mock's USB tree: the CPU controller (a keyboard, a failing device, an enumerating port, an empty Type-C port), the
+// chipset controller (a mouse, an empty Type-C port, an internal Bluetooth radio, a hub with an audio interface and a flash drive) and an add-on
+// controller whose root hub can't be opened. The first .usb-tile / .usb-device / .usb-controller-name belong to the CPU controller (its affinity is
+// pinned to CPUs 0-7 by the app, so its affinity panel offers "Restore original"). Interrupts devices: ids contain a backslash, so rows are
+// attribute-substring selectors; the GPU (DEV_2702) and the 2.5GbE adapter (DEV_8125) have editable settings.
+const USB = "nav:usb";
+const USB_INTERNAL = `${USB};click:.usb-page .page-actions input[type="checkbox"]`;
+const USB_TREE = `${USB};click:.usb-page [aria-label="View"] button:nth-child(2)`;
+const USB_CTRL = `${USB};click:.usb-controller-name`;
+const USB_PORT = `${USB};click:.usb-tile`;
+const USB_DEVICE = `${USB};click:.usb-device`;
+const USB_ENDPOINTS = `${USB_DEVICE};click:.usb-popup .usb-linkbtn`;
+const AFF_OPEN = `${USB_CTRL};click:.aff summary;show:.aff`;
+const AFF_CONFIRM = `${AFF_OPEN};click:.aff-cpu[aria-label="CPU 8"];click:.aff .actions .button.primary;show:.aff .dialog`;
+const AFF_RESULT = `${AFF_CONFIRM};click:.aff .dialog .button.primary;show:.aff .notice`;
+const irqRow = (dev) => `[data-irq-row*="${dev}"]`;
+const IRQ_GPU = irqRow("DEV_2702");
+const IRQ_NIC = irqRow("DEV_8125");
+const IRQ_OPEN = `nav:interrupts;click:${IRQ_GPU} .row-toggle`;
+// Three staged edits: GPU MSI mode off, GPU message limit 4, 2.5GbE priority High.
+const IRQ_SELECT = (n, v) => `select:.irq-editor label:nth-of-type(${n}) select|${v}`;
+const IRQ_STAGED = `${IRQ_OPEN};${IRQ_SELECT(1, 0)};${IRQ_SELECT(2, "set")};type:.irq-editor input[aria-label="Message limit value"]|4;click:${IRQ_NIC} .row-toggle;select:.irq-editor label:nth-of-type(3) select|3`;
+const IRQ_REVIEW = `${IRQ_STAGED};click:.irq-edit-bar .button.primary;show:.dialog`;
+const IRQ_RESULTS = `${IRQ_REVIEW};click:.dialog .button.primary;show:.irq-results`;
 
 export const SHOTS = [
   { name: "overview", steps: "nav:dashboard;wait:3500", width: 1400, height: 900, fast: 20 },
@@ -243,8 +268,64 @@ export const SHOTS = [
   { name: "hub-startup-selected", steps: 'nav:startup;click:input[aria-label="Select UpdaterHelper"];click:input[aria-label="Select Battle.net"]', width: 900, height: 560 },
   { name: "hub-startup-journal", steps: "nav:startup;click:.su-changes button", width: 900, height: 560 },
   { name: "hub-startup-standard-user", steps: "nav:startup", width: 900, height: 560, elevated: 0 },
-  { name: "hub-usb", steps: "nav:usb", width: 900, height: 560 },
+  { name: "hub-usb", steps: USB, width: 1400, height: 900 },
+  { name: "hub-usb", steps: USB, width: 900, height: 560 },
+  { name: "hub-usb", steps: USB, width: 640, height: 720 },
+  { name: "hub-usb", steps: USB, width: 900, height: 560, scheme: "dark" },
+  { name: "hub-usb-tree", steps: USB_TREE, width: 1400, height: 900 },
+  { name: "hub-usb-tree", steps: USB_TREE, width: 900, height: 560 },
+  { name: "hub-usb-tree", steps: USB_TREE, width: 640, height: 720 },
+  { name: "hub-usb-internal", steps: USB_INTERNAL, width: 1400, height: 900 },
+  { name: "hub-usb-internal", steps: USB_INTERNAL, width: 900, height: 560 },
+  { name: "hub-usb-internal", steps: USB_INTERNAL, width: 640, height: 720 },
+  { name: "hub-usb-popup-controller", steps: USB_CTRL, width: 1400, height: 900 },
+  { name: "hub-usb-popup-controller", steps: USB_CTRL, width: 900, height: 560 },
+  { name: "hub-usb-popup-controller", steps: USB_CTRL, width: 900, height: 560, scheme: "dark" },
+  { name: "hub-usb-popup-port", steps: USB_PORT, width: 1400, height: 900 },
+  { name: "hub-usb-popup-port", steps: USB_PORT, width: 900, height: 560 },
+  { name: "hub-usb-popup-device", steps: USB_DEVICE, width: 1400, height: 900 },
+  { name: "hub-usb-popup-device", steps: USB_DEVICE, width: 900, height: 560 },
+  { name: "hub-usb-popup-device", steps: USB_DEVICE, width: 900, height: 560, scheme: "dark" },
+  { name: "hub-usb-popup-endpoints", steps: USB_ENDPOINTS, width: 900, height: 560 },
+  { name: "hub-usb-menu", steps: `${USB};context:.usb-tile`, width: 1400, height: 900 },
+  { name: "hub-usb-menu", steps: `${USB};context:.usb-tile`, width: 900, height: 560 },
+  { name: "hub-usb-menu-device", steps: `${USB};context:.usb-device`, width: 900, height: 560 },
+  { name: "hub-usb-menu-tree", steps: `${USB_TREE};context:.usb-trow`, width: 900, height: 560 },
+  { name: "hub-usb-error", steps: USB, width: 1400, height: 900, fail: "usb_topology" },
+  { name: "hub-usb-error", steps: USB, width: 900, height: 560, fail: "usb_topology" },
+  { name: "hub-usb-affinity", steps: AFF_OPEN, width: 1400, height: 900 },
+  { name: "hub-usb-affinity", steps: AFF_OPEN, width: 900, height: 560 },
+  { name: "hub-usb-affinity", steps: AFF_OPEN, width: 900, height: 560, scheme: "dark" },
+  { name: "hub-usb-affinity-confirm", steps: AFF_CONFIRM, width: 1400, height: 900 },
+  { name: "hub-usb-affinity-confirm", steps: AFF_CONFIRM, width: 900, height: 560 },
+  { name: "hub-usb-affinity-confirm", steps: AFF_CONFIRM, width: 900, height: 560, scheme: "dark" },
+  { name: "hub-usb-affinity-result", steps: AFF_RESULT, width: 900, height: 560 },
+  { name: "hub-usb-affinity-error", steps: AFF_OPEN, width: 1400, height: 900, fail: "cpu_topology" },
+  { name: "hub-usb-affinity-error", steps: AFF_OPEN, width: 900, height: 560, fail: "cpu_topology" },
+  { name: "hub-usb-affinity-standard-user", steps: AFF_OPEN, width: 900, height: 560, elevated: 0 },
+  { name: "hub-interrupts", steps: "nav:interrupts", width: 1400, height: 900 },
   { name: "hub-interrupts", steps: "nav:interrupts", width: 900, height: 560 },
+  { name: "hub-interrupts", steps: "nav:interrupts", width: 900, height: 560, scheme: "dark" },
+  { name: "hub-interrupts-scrolled", steps: "nav:interrupts;scroll:auto:500", width: 1400, height: 900 },
+  { name: "hub-interrupts-scrolled", steps: "nav:interrupts;scroll:auto:500", width: 900, height: 560 },
+  { name: "hub-interrupts-open", steps: IRQ_OPEN, width: 1400, height: 900 },
+  { name: "hub-interrupts-open", steps: IRQ_OPEN, width: 900, height: 560 },
+  { name: "hub-interrupts-staged", steps: IRQ_STAGED, width: 1400, height: 900 },
+  { name: "hub-interrupts-staged", steps: IRQ_STAGED, width: 900, height: 560 },
+  { name: "hub-interrupts-review", steps: IRQ_REVIEW, width: 1400, height: 900 },
+  { name: "hub-interrupts-review", steps: IRQ_REVIEW, width: 900, height: 560 },
+  { name: "hub-interrupts-review", steps: IRQ_REVIEW, width: 900, height: 560, scheme: "dark" },
+  { name: "hub-interrupts-review-undo", steps: `${IRQ_STAGED};click:.irq-edit-bar .button:not(.primary);show:.dialog`, width: 900, height: 560 },
+  { name: "hub-interrupts-results", steps: IRQ_RESULTS, width: 1400, height: 900 },
+  { name: "hub-interrupts-results", steps: IRQ_RESULTS, width: 900, height: 560 },
+  { name: "hub-interrupts-history", steps: "nav:interrupts;click:.irq-changes .button", width: 1400, height: 900 },
+  { name: "hub-interrupts-history", steps: "nav:interrupts;click:.irq-changes .button", width: 900, height: 560 },
+  { name: "hub-interrupts-menu", steps: `nav:interrupts;context:${IRQ_GPU}`, width: 1400, height: 900 },
+  { name: "hub-interrupts-menu", steps: `nav:interrupts;context:${IRQ_GPU}`, width: 900, height: 560 },
+  { name: "hub-interrupts-menu-open", steps: `${IRQ_OPEN};context:${IRQ_GPU}`, width: 900, height: 560 },
+  { name: "hub-interrupts-standard-user", steps: IRQ_OPEN, width: 1400, height: 900, elevated: 0 },
+  { name: "hub-interrupts-standard-user", steps: IRQ_OPEN, width: 900, height: 560, elevated: 0 },
+  { name: "hub-interrupts-error", steps: "nav:interrupts", width: 900, height: 560, fail: "list_interrupt_devices" },
   { name: "drivers", steps: "nav:drivers", width: 1400, height: 900 },
   { name: "drivers", steps: "nav:drivers", width: 900, height: 560 },
   { name: "drivers", steps: "nav:drivers", width: 900, height: 560, scheme: "dark" },
@@ -343,6 +424,15 @@ export const AUDITS = [
   { name: "audit-setup-dialog", steps: SETUP_CONFIRM, widths: [1400, 1100, 900, 640], height: 720 },
   // Everything expanded: the form filled in, the preview open, the drive list with a stick selected.
   { name: "audit-install-media", steps: `${IM_PREVIEW};click:[data-drive="E:"] input;wait:200`, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-usb", steps: USB, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-usb-internal", steps: USB_INTERNAL, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-usb-tree", steps: USB_TREE, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-usb-popup", steps: USB_DEVICE, widths: [1400, 1100, 900, 640], height: 720 },
+  // The affinity panel lives in the controller popup (not in Interrupts): its widest state is the open panel with its review dialog.
+  { name: "audit-usb-affinity", steps: AFF_CONFIRM, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-interrupts", steps: "nav:interrupts", widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-interrupts-open", steps: IRQ_STAGED, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-interrupts-review", steps: IRQ_REVIEW, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-cleanup", steps: "nav:cleanup", widths: [1400, 1100, 900, 640], height: 720 },
   {
     name: "audit-cleanup-analyzed",

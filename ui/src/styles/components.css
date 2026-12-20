@@ -12,8 +12,7 @@
 .select-button:focus-visible,
 .toolbar input:focus-visible,
 .toolbar select:focus-visible,
-.check input:focus-visible,
-.check-row input:focus-visible {
+.check input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -292,25 +291,15 @@ input[type="radio"] {
   accent-color: var(--accent);
 }
 
-.check,
-.check-row {
+.check {
+  display: inline-flex;
   align-items: center;
   gap: var(--sp-3);
 }
 
-.check {
-  display: inline-flex;
-}
-
-.check-row {
-  display: flex;
-  margin: var(--sp-4) 0;
-}
-
 /* ---- Layout ------------------------------------------------------------------------------------------------------ */
 
-.page-header,
-.title-row {
+.page-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -327,8 +316,7 @@ input[type="radio"] {
   margin: 0;
 }
 
-.page-actions,
-.title-actions {
+.page-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -387,18 +375,12 @@ input[type="radio"] {
 
 /* ---- Surfaces ---------------------------------------------------------------------------------------------------- */
 
-.card,
-.panel {
+.card {
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-l);
   padding: var(--sp-6);
-}
-
-.panel {
-  /* legacy: removed when its pages are converted */
-  overflow-x: auto;
 }
 
 .card-header {
@@ -420,11 +402,6 @@ input[type="radio"] {
 
 .card-action {
   margin-left: auto;
-}
-
-/* Muted first line of a card. */
-.muted.card-desc {
-  margin: 0;
 }
 
 .card-body {
@@ -499,18 +476,6 @@ input[type="radio"] {
 
 /* ---- Tables ------------------------------------------------------------------------------------------------------ */
 
-.table-wrap {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-l);
-  /* legacy: a silently clipped column is worse than a scroll bar; removed when its pages are converted */
-  overflow-x: auto;
-}
-
-.table-wrap tbody tr:last-child > td {
-  border-bottom: 0;
-}
-
 /* A table's own vertical scroll area, for pages that fill the window height. */
 .table-scroll {
   flex: 1;
@@ -569,11 +534,6 @@ th.nw,
 td.nw {
   white-space: nowrap;
   overflow-wrap: normal;
-}
-
-/* Long text (names, publishers): wraps inside a capped column; the full value is in the title tooltip. */
-td.trunc {
-  max-width: 200px;
 }
 
 td .row-error {

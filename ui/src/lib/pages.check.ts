@@ -34,10 +34,11 @@ check(pageLabel("storage", "drivers") === "Storage", "a sub-page only counts ins
 check(pageLabel("storage", "cleanup") === "Storage: Cleanup", "storage with the Cleanup sub-page");
 check(pageLabel("storage", "drives") === "Storage: Drives", "storage with the Drives sub-page");
 
-// isFillPage truth table: only System with Processes, Services, Startup or Drivers.
+// isFillPage truth table: only System with Processes, Services, Startup, Drivers or Interrupts (USB scrolls as a whole).
 for (const t of TABS) {
   for (const s of SUB_TABS) {
-    const expected = t.id === "system" && (s.id === "processes" || s.id === "services" || s.id === "startup" || s.id === "drivers");
+    const expected =
+      t.id === "system" && (s.id === "processes" || s.id === "services" || s.id === "startup" || s.id === "drivers" || s.id === "interrupts");
     check(isFillPage(t.id, s.id) === expected, `isFillPage(${t.id}, ${s.id}) must be ${expected}`);
   }
 }

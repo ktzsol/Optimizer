@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { commands, type UsbController, type UsbDeviceDetails, type UsbPowerState, type UsbTopology } from "../bindings";
 import AffinityPanel from "../components/AffinityPanel";
+import ContextMenu from "../components/ContextMenu";
+import { Button, Card, Checkbox, KeyValue, Notice, PageHeader, Segmented, useContextMenu } from "../components/ui";
 import { describeError } from "../lib/errors";
 import { usePoll } from "../lib/usePoll";
 import { useLatestRequest } from "../lib/useLatestRequest";
@@ -41,6 +43,11 @@ const POWER_TEXT: Record<UsbPowerState, string> = {
 
 type Selection = { kind: "controller" | "port" | "device"; id: string } | null;
 type OnSelect = (s: NonNullable<Selection>) => void;
+/** `useContextMenu().bind`: spread onto an item to give it the "Details" menu (right click, ContextMenu key, Shift+F10). */
+type MenuBind = (s: NonNullable<Selection>) => {
+  onContextMenu: (e: ReactMouseEvent<HTMLElement>) => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => void;
+};
 
 function is(sel: Selection, kind: "controller" | "port" | "device", id: string): boolean {
   return sel?.kind === kind && sel.id === id;
@@ -61,9 +68,10 @@ interface ItemProps {
   selection: Selection;
   showInternal: boolean;
   onSelect: OnSelect;
+  bind: MenuBind;
 }
 
-function ConnectorItem({ node, selection, showInternal, onSelect }: ItemProps) {
+function ConnectorItem({ node, selection, showInternal, onSelect, bind }: ItemProps) {
   const children = visible(node.children, showInternal);
   const tileSelected = is(selection, "port", node.id);
   const deviceSelected = is(selection, "device", node.id);
@@ -79,6 +87,7 @@ function ConnectorItem({ node, selection, showInternal, onSelect }: ItemProps) {
           aria-pressed={tileSelected}
           aria-label={aria}
           onClick={() => onSelect({ kind: "port", id: node.id })}
+          {...bind({ kind: "port", id: node.id })}
         >
           <span className="usb-tile-top">
             <span className="usb-tile-label">{node.label}</span>
@@ -100,6 +109,7 @@ function ConnectorItem({ node, selection, showInternal, onSelect }: ItemProps) {
               aria-pressed={deviceSelected}
               aria-label={`${device.name}, details`}
               onClick={() => onSelect({ kind: "device", id: node.id })}
+              {...bind({ kind: "device", id: node.id })}
             >
               <span className="usb-device-name">
                 <span className="usb-ellip" title={device.name}>
@@ -115,7 +125,7 @@ function ConnectorItem({ node, selection, showInternal, onSelect }: ItemProps) {
       {children.length > 0 && (
         <ul className="usb-branch">
           {children.map((c) => (
-            <ConnectorItem key={c.id} node={c} selection={selection} showInternal={showInternal} onSelect={onSelect} />
+            <ConnectorItem key={c.id} node={c} selection={selection} showInternal={showInternal} onSelect={onSelect} bind={bind} />
           ))}
         </ul>
       )}
@@ -128,16 +138,18 @@ function ControllerDiagram({
   selection,
   showInternal,
   onSelect,
+  bind,
 }: {
   node: ControllerNode;
   selection: Selection;
   showInternal: boolean;
   onSelect: OnSelect;
+  bind: MenuBind;
 }) {
   const { controller } = node;
   const connectors = visible(node.connectors, showInternal);
   return (
-    <div className="panel usb-panel">
+    <Card className="usb-panel">
       <div className="usb-controller-row">
         <div className="usb-controller">
           <button
@@ -147,6 +159,7 @@ function ControllerDiagram({
             aria-pressed={is(selection, "controller", controller.id)}
             aria-label={`${controller.name}, controller details`}
             onClick={() => onSelect({ kind: "controller", id: controller.id })}
+            {...bind({ kind: "controller", id: controller.id })}
           >
             {controller.name}
           </button>
@@ -172,12 +185,12 @@ function ControllerDiagram({
         ) : (
           <ul className="usb-branch root">
             {connectors.map((c) => (
-              <ConnectorItem key={c.id} node={c} selection={selection} showInternal={showInternal} onSelect={onSelect} />
+              <ConnectorItem key={c.id} node={c} selection={selection} showInternal={showInternal} onSelect={onSelect} bind={bind} />
             ))}
           </ul>
         )}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -187,12 +200,14 @@ function TreeRows({
   selection,
   showInternal,
   onSelect,
+  bind,
 }: {
   nodes: ConnectorNode[];
   depth: number;
   selection: Selection;
   showInternal: boolean;
   onSelect: OnSelect;
+  bind: MenuBind;
 }) {
   return (
     <ul className="usb-tlist">
@@ -204,6 +219,7 @@ function TreeRows({
             style={{ paddingLeft: 8 + depth * 18 }}
             aria-pressed={is(selection, n.device ? "device" : "port", n.id)}
             onClick={() => onSelect({ kind: n.device ? "device" : "port", id: n.id })}
+            {...bind({ kind: n.device ? "device" : "port", id: n.id })}
           >
             <span className="usb-trow-text">
               {n.label}: {n.device ? `${n.device.name} — ${speedLabel(n.device.speed)}` : stateText(n).toLowerCase()}
@@ -211,7 +227,7 @@ function TreeRows({
             </span>
           </button>
           {n.children.length > 0 && (
-            <TreeRows nodes={n.children} depth={depth + 1} selection={selection} showInternal={showInternal} onSelect={onSelect} />
+            <TreeRows nodes={n.children} depth={depth + 1} selection={selection} showInternal={showInternal} onSelect={onSelect} bind={bind} />
           )}
         </li>
       ))}
@@ -299,9 +315,9 @@ function Popup({
       <div ref={popupRef} className="usb-popup" role="dialog" aria-modal="true" aria-labelledby="usb-popup-title">
         <div className="usb-popup-head">
           {onBack && (
-            <button ref={backRef} type="button" className="usb-popup-back" aria-label="Back" onClick={onBack}>
+            <Button ref={backRef} size="small" className="usb-popup-back" aria-label="Back" onClick={onBack}>
               ‹
-            </button>
+            </Button>
           )}
           <div className="usb-popup-titles">
             <h2 id="usb-popup-title" className="usb-path">
@@ -309,9 +325,9 @@ function Popup({
             </h2>
             {subtitle && <p className="usb-popup-sub">{subtitle}</p>}
           </div>
-          <button ref={closeRef} type="button" className="usb-popup-close" aria-label="Close" onClick={onClose}>
+          <Button ref={closeRef} size="small" className="usb-popup-close" aria-label="Close" onClick={onClose}>
             ×
-          </button>
+          </Button>
         </div>
         <div className="usb-popup-body">{children}</div>
       </div>
@@ -320,16 +336,7 @@ function Popup({
 }
 
 function Rows({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="usb-dl">
-      {rows.map(([k, v]) => (
-        <div key={k} className="usb-dl-row">
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+  return <KeyValue className="usb-kv" rows={rows.map(([label, value]) => ({ label, value }))} />;
 }
 
 function connectionText(controller: UsbController): string {
@@ -512,9 +519,9 @@ function DevicePopup({
   if (details && details.endpoints.length > 0) {
     rows.push([
       "Endpoints",
-      <button type="button" className="usb-linkbtn" ref={endpointsBtnRef} onClick={() => setView("endpoints")}>
+      <Button variant="plain" size="small" className="usb-linkbtn" ref={endpointsBtnRef} onClick={() => setView("endpoints")}>
         {endpointsSummary(details.endpoints)} ›
-      </button>,
+      </Button>,
     ]);
   }
   rows.push(["Port", `${node.label} · ${maxSpeedLabel(node)}${node.typeC ? " · Type-C" : ""}${node.internal ? " · internal" : ""}`]);
@@ -551,6 +558,8 @@ export default function Usb() {
   const [showInternal, setShowInternal] = useState(false);
   const [view, setView] = useState<"diagram" | "tree">("diagram");
   const [selection, setSelection] = useState<Selection>(null);
+  const menu = useContextMenu<NonNullable<Selection>>();
+  const { target: menuTarget, close: closeMenu } = menu;
   const lastKey = useRef<string | null>(null);
   const manualRunning = useRef(false);
   const begin = useLatestRequest();
@@ -672,66 +681,76 @@ export default function Usb() {
 
   const totals = tree.reduce((a, c) => ({ inUse: a.inUse + c.inUse, total: a.total + c.total }), { inUse: 0, total: 0 });
 
+  // The item under an open menu can vanish with the next topology snapshot: close its menu with it.
+  const menuName = useMemo(() => {
+    if (!menuTarget) return null;
+    const sel = menuTarget.value;
+    if (sel.kind === "controller") return tree.find((c) => c.controller.id === sel.id)?.controller.name ?? null;
+    const found = findConnector(tree, sel.id);
+    if (!found) return null;
+    return sel.kind === "device" ? (found.node.device?.name ?? null) : found.node.label;
+  }, [menuTarget, tree]);
+  useEffect(() => {
+    if (menuTarget && menuName === null) closeMenu();
+  }, [menuTarget, menuName, closeMenu]);
+
+  const intro = topo ? (
+    <>
+      <p>
+        {tree.length} {tree.length === 1 ? "controller" : "controllers"} · {totals.inUse} of {totals.total} ports in use
+      </p>
+      {tree.some((c) => c.controller.attachment === "cpu" || c.controller.attachment === "chipset") && (
+        <p className="usb-legend">CPU direct ports are wired straight to the processor. Chipset ports share the chipset's link to the processor.</p>
+      )}
+      {tree.length > 0 && <p className="usb-hint">Click a port or device for details. Click a controller name for its settings.</p>}
+    </>
+  ) : null;
+
   return (
-    <section className="usb-page">
-      <div className="title-row">
-        <h1>USB</h1>
-        <div className="actions">
-          <div className="segmented" role="group" aria-label="View">
-            <button type="button" className={`button${view === "diagram" ? " on" : ""}`} aria-pressed={view === "diagram"} onClick={() => setView("diagram")}>
-              Diagram
-            </button>
-            <button type="button" className={`button${view === "tree" ? " on" : ""}`} aria-pressed={view === "tree"} onClick={() => setView("tree")}>
-              Tree
-            </button>
-          </div>
-          <label className="check">
-            <input type="checkbox" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} />
-            Show internal ports
-          </label>
-          <button type="button" className="button" disabled={loading} onClick={load}>
-            Refresh
-          </button>
-        </div>
-      </div>
-      {topo && (
-        <p className="muted">
-          {tree.length} {tree.length === 1 ? "controller" : "controllers"} · {totals.inUse} of {totals.total} ports in use
-        </p>
-      )}
-      {topo && tree.some((c) => c.controller.attachment === "cpu" || c.controller.attachment === "chipset") && (
-        <p className="muted usb-legend">
-          CPU direct ports are wired straight to the processor. Chipset ports share the chipset's link to the processor.
-        </p>
-      )}
-      {topo && tree.length > 0 && <p className="muted usb-hint">Click a port or device for details. Click a controller name for its settings.</p>}
+    <section className="page usb-page">
+      <PageHeader
+        title="USB"
+        actions={
+          <>
+            <Segmented
+              aria-label="View"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "diagram", label: "Diagram" },
+                { value: "tree", label: "Tree" },
+              ]}
+            />
+            <Checkbox label="Show internal ports" checked={showInternal} onChange={(e) => setShowInternal(e.target.checked)} />
+            <Button disabled={loading} onClick={load}>
+              Refresh
+            </Button>
+          </>
+        }
+      >
+        {intro}
+      </PageHeader>
       {error && (
-        <div className="notice error">
+        <Notice tone="error" role="alert">
           <p>{error}</p>
-          <button type="button" className="button" onClick={load}>
-            Retry
-          </button>
-        </div>
+          <Button onClick={load}>Retry</Button>
+        </Notice>
       )}
-      {refreshError && <p className="usb-refresh-note">Couldn't refresh: {refreshError}</p>}
+      {refreshError && <Notice tone="error">Couldn't refresh: {refreshError}</Notice>}
       {loading && !topo && <p className="muted">Reading USB devices…</p>}
-      {topo && topo.warnings.length > 0 && (
-        <ul className="muted usb-warnings">
-          {topo.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
+      {topo?.warnings.map((w) => (
+        <Notice key={w}>{w}</Notice>
+      ))}
       {topo && tree.length === 0 && <p className="muted">No USB host controllers found.</p>}
       {topo && tree.length > 0 && view === "diagram" && (
         <div className="usb-diagram">
           {tree.map((c) => (
-            <ControllerDiagram key={c.controller.id} node={c} selection={selection} showInternal={showInternal} onSelect={onSelect} />
+            <ControllerDiagram key={c.controller.id} node={c} selection={selection} showInternal={showInternal} onSelect={onSelect} bind={menu.bind} />
           ))}
         </div>
       )}
       {topo && tree.length > 0 && view === "tree" && (
-        <div className="panel usb-panel">
+        <Card className="usb-panel">
           {tree.map((c) => (
             <div key={c.controller.id} className="usb-tctrl-block">
               <button
@@ -741,14 +760,15 @@ export default function Usb() {
                 aria-pressed={is(selection, "controller", c.controller.id)}
                 aria-label={`${c.controller.name}, controller details`}
                 onClick={() => onSelect({ kind: "controller", id: c.controller.id })}
+                {...menu.bind({ kind: "controller", id: c.controller.id })}
               >
                 {c.controller.name} · {attachmentLabel(c.controller.attachment)} — {c.inUse} of {c.total} ports in use
               </button>
               {c.controller.error && <p className="usb-error">{c.controller.error}</p>}
-              <TreeRows nodes={c.connectors} depth={0} selection={selection} showInternal={showInternal} onSelect={onSelect} />
+              <TreeRows nodes={c.connectors} depth={0} selection={selection} showInternal={showInternal} onSelect={onSelect} bind={menu.bind} />
             </div>
           ))}
-        </div>
+        </Card>
       )}
       {selectedController && <ControllerPopup node={selectedController} onClose={onClose} />}
       {selection?.kind === "port" && selected && (
@@ -756,6 +776,16 @@ export default function Usb() {
       )}
       {selection?.kind === "device" && selected?.node.device && (
         <DevicePopup node={selected.node} path={selected.path} controller={selected.controller} onClose={onClose} />
+      )}
+      {menuTarget && menuName !== null && (
+        <ContextMenu
+          key={`${menuTarget.value.kind}:${menuTarget.value.id}:${menuTarget.x}:${menuTarget.y}`}
+          x={menuTarget.x}
+          y={menuTarget.y}
+          items={[{ kind: "action", label: "Details", onSelect: () => onSelect(menuTarget.value) }]}
+          onClose={closeMenu}
+          label={`${menuName} actions`}
+        />
       )}
     </section>
   );

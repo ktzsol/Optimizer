@@ -14,6 +14,7 @@
 //              the harness's own waits stay real time
 // Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm
 //   | type:<css>|<text> (sets a text field's value the way typing does; the preview of the install-USB form is debounced, so wait ~600 ms after)
+//   | select:<css>|<value> (picks an option of a native select by its value, e.g. select:.irq-editor label:nth-child(2) select|1)
 //   | css:<rule> (adds one CSS rule to the page, e.g. css:.sec-perf>.sec-tip{display:flex} to show a :hover-only tooltip; the rule may not contain ';')
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
 // and, on a failed step, data-shots-error.
@@ -39,7 +40,10 @@ import type {
   GpuSensors,
   HardwareInventory,
   InstallDrive,
+  InterruptField,
   InterruptInventory,
+  InterruptPlan,
+  InterruptRunResult,
   JournalEntry,
   McpActivityEntry,
   LargeFile,
@@ -50,6 +54,7 @@ import type {
   NodeChildren,
   NetworkStatus,
   OwnInstaller,
+  PciDevice,
   PingResponse,
   PresetPlan,
   ProcessInfo,
@@ -74,6 +79,8 @@ import type {
   TweakList,
   TweakPlan,
   TweakRunResult,
+  UsbDevice,
+  UsbDeviceDetails,
   UsbTopology,
 } from "../src/bindings";
 import { STORAGE_SUB_TABS, SUB_TABS, TABS } from "../src/lib/pages";
@@ -702,7 +709,11 @@ const TWEAK_HISTORY: JournalEntry[] = [
   journal("tweaks.apply", "tweak.t03", "Applied Sample tweak 4", 1, 22),
   journal("tweaks.revert", "tweak.t06", "Reverted Sample tweak 7", 6, 23),
 ];
-const INTERRUPT_HISTORY: JournalEntry[] = [journal("interrupts.msi", "PCI\\VEN_10DE&DEV_2702", "MSI on for the GPU", 3, 31)];
+const INTERRUPT_HISTORY: JournalEntry[] = [
+  journal("interrupts.set", "PCI\\VEN_10DE&DEV_2702", JSON.stringify({ name: "NVIDIA GeForce RTX 4080 SUPER", field: "devicePriority" }), 3, 31),
+  journal("interrupts.restore_point", "restore-point", "Restore point before the change", 3, 32),
+  journal("interrupts.undo", "PCI\\VEN_1022&DEV_15B6", JSON.stringify({ name: "AMD USB 3.10 eXtensible Host Controller (CPU)", field: "affinity" }), 9, 33),
+];
 
 function adapter(partial: Partial<NetAdapter> & { ifIndex: number; name: string }): NetAdapter {
   return {
@@ -1258,7 +1269,327 @@ const INVENTORY: HardwareInventory = {
   warnings: [],
 };
 
-const INTERRUPTS: InterruptInventory = { devices: [], warnings: [], scannedAt: BASE_TIME, durationMs: 120, elevated: ELEVATED };
+// --- Interrupts -----------------------------------------------------------------------------
+
+/** The registry values of a device nobody has touched. */
+function pciDev(p: Partial<PciDevice> & { id: string; name: string }): PciDevice {
+  return {
+    class: null,
+    service: null,
+    manufacturer: null,
+    location: null,
+    problemCode: null,
+    modeInUse: "msi",
+    irqs: [-1],
+    support: { lineBased: false, msi: true, msix: false },
+    maxMessages: 1,
+    settings: {
+      registryPath: `HKLM\\SYSTEM\\CurrentControlSet\\Enum\\${p.id}\\Device Parameters\\Interrupt Management`,
+      readable: true,
+      msiSupported: null,
+      messageNumberLimit: null,
+      devicePolicy: null,
+      devicePriority: null,
+      assignmentSetOverride: null,
+    },
+    storageController: false,
+    hints: [],
+    savedOriginals: [],
+    ...p,
+  };
+}
+
+function buildInterruptDevices(): PciDevice[] {
+  const msiSettings = (id: string, extra: Partial<PciDevice["settings"]> = {}): PciDevice["settings"] => ({
+    ...pciDev({ id, name: "" }).settings,
+    msiSupported: 1,
+    ...extra,
+  });
+  const list: PciDevice[] = [
+    pciDev({
+      id: "PCI\\VEN_10DE&DEV_2702&SUBSYS_16231458&REV_A1\\4&1A2B3C4D&0&0008",
+      name: "NVIDIA GeForce RTX 4080 SUPER",
+      class: "Display",
+      service: "nvlddmkm",
+      manufacturer: "NVIDIA",
+      location: "PCI bus 1, device 0, function 0",
+      irqs: [-2147483648],
+      support: { lineBased: false, msi: true, msix: false },
+      maxMessages: 1,
+      settings: msiSettings("PCI\\VEN_10DE&DEV_2702", { devicePriority: 3 }),
+      savedOriginals: ["devicePriority"],
+    }),
+    pciDev({
+      id: "PCI\\VEN_10DE&DEV_22BB&SUBSYS_16231458&REV_A1\\4&1A2B3C4D&0&0108",
+      name: "NVIDIA High Definition Audio Controller",
+      class: "MEDIA",
+      service: "HDAudBus",
+      manufacturer: "Microsoft",
+      location: "PCI bus 1, device 0, function 1",
+      irqs: [-2147483647],
+    }),
+    pciDev({
+      id: "PCI\\VEN_144D&DEV_A80C&SUBSYS_A801144D&REV_00\\5&2F3A9B1C&0&0010",
+      name: "Samsung NVMe Controller (990 PRO 1TB)",
+      class: "SCSIAdapter",
+      service: "stornvme",
+      manufacturer: "Standard NVM Express Controller",
+      location: "PCI bus 4, device 0, function 0",
+      irqs: [-2147483646, -2147483645, -2147483644, -2147483643, -2147483642, -2147483641, -2147483640, -2147483639],
+      support: { lineBased: false, msi: true, msix: true },
+      maxMessages: 32,
+      storageController: true,
+      hints: [{ text: "A wrong setting on a storage controller can stop Windows from booting." }],
+    }),
+    pciDev({
+      id: "PCI\\VEN_15B7&DEV_5030&SUBSYS_50301B4B&REV_01\\5&2F3A9B1C&0&0018",
+      name: "WD_BLACK SN850X HS 2000GB NVMe Controller",
+      class: "SCSIAdapter",
+      service: "stornvme",
+      manufacturer: "Standard NVM Express Controller",
+      location: "PCI bus 5, device 0, function 0",
+      irqs: [-2147483638, -2147483637, -2147483636, -2147483635],
+      support: { lineBased: false, msi: true, msix: true },
+      maxMessages: 16,
+      storageController: true,
+      hints: [{ text: "A wrong setting on a storage controller can stop Windows from booting." }],
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_43F7\\4&1",
+      name: "AMD USB 3.10 eXtensible Host Controller",
+      class: "USB",
+      service: "USBXHCI",
+      manufacturer: "Generic USB xHCI Host Controller",
+      location: "PCI bus 4, device 0, function 0",
+      irqs: [-2147483634],
+      support: { lineBased: false, msi: true, msix: true },
+      maxMessages: 8,
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_15B6\\4&2",
+      name: "AMD USB 3.10 eXtensible Host Controller (CPU)",
+      class: "USB",
+      service: "USBXHCI",
+      manufacturer: "Generic USB xHCI Host Controller",
+      location: "PCI bus 12, device 0, function 3",
+      irqs: [-2147483633],
+      support: { lineBased: false, msi: true, msix: true },
+      maxMessages: 8,
+      // Pinned to CPUs 0-7 by this app: the affinity panel offers "Restore original".
+      settings: msiSettings("PCI\\VEN_1022&DEV_15B6\\4&2", { devicePolicy: 4, assignmentSetOverride: 0xff }),
+      savedOriginals: ["affinity"],
+    }),
+    pciDev({
+      id: "PCI\\VEN_10EC&DEV_8125&SUBSYS_E0001458&REV_05\\4&3C9D1E2F&0&0020",
+      name: "Realtek Gaming 2.5GbE Family Controller",
+      class: "Net",
+      service: "rt25cx21x64",
+      manufacturer: "Realtek",
+      location: "PCI bus 6, device 0, function 0",
+      irqs: [-2147483632, -2147483631, -2147483630, -2147483629],
+      support: { lineBased: true, msi: true, msix: true },
+      maxMessages: 4,
+      settings: msiSettings("PCI\\VEN_10EC&DEV_8125", { messageNumberLimit: 4, devicePriority: 2 }),
+      savedOriginals: ["messageNumberLimit"],
+    }),
+    pciDev({
+      id: "PCI\\VEN_8086&DEV_1539&SUBSYS_00008086&REV_03\\4&3C9D1E2F&0&0028",
+      name: "Intel(R) I211 Gigabit Network Connection",
+      class: "Net",
+      service: "e1dexpress",
+      manufacturer: "Intel",
+      location: "PCI bus 7, device 0, function 0",
+      modeInUse: "lineBased",
+      irqs: [17],
+      support: { lineBased: true, msi: true, msix: true },
+      maxMessages: 5,
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_1487&SUBSYS_14871022&REV_00\\3&11583659&0&D1",
+      name: "High Definition Audio Controller",
+      class: "MEDIA",
+      service: "HDAudBus",
+      manufacturer: "Microsoft",
+      location: "PCI bus 12, device 0, function 4",
+      irqs: [-2147483628],
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_43EE&SUBSYS_00000000&REV_00\\4&2C71AB1E&0&0038",
+      name: "Standard SATA AHCI Controller",
+      class: "SCSIAdapter",
+      service: "storahci",
+      manufacturer: "Standard SATA AHCI Controller",
+      location: "PCI bus 4, device 0, function 1",
+      modeInUse: "lineBased",
+      irqs: [16],
+      support: { lineBased: true, msi: true, msix: false },
+      maxMessages: 1,
+      storageController: true,
+      hints: [{ text: "A wrong setting on a storage controller can stop Windows from booting." }],
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_790B&SUBSYS_790B1022&REV_61\\3&11583659&0&A0",
+      name: "SMBus Controller",
+      class: "System",
+      service: "SMBus",
+      manufacturer: "AMD",
+      location: "PCI bus 0, device 20, function 0",
+      modeInUse: "none",
+      irqs: [],
+      support: null,
+      maxMessages: null,
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_14D8&SUBSYS_00000000&REV_00\\3&11583659&0&08",
+      name: "PCI Express Root Port (AMD, 4.0 GT/s x16)",
+      class: "System",
+      service: "pci",
+      manufacturer: "(Standard system devices)",
+      location: "PCI bus 0, device 1, function 1",
+      irqs: [-2147483627],
+    }),
+    pciDev({
+      id: "PCI\\VEN_1B21&DEV_1184&SUBSYS_11841B21&REV_00\\4&1E5D7A90&0&0000",
+      name: "PCI Express Upstream Switch Port (ASMedia Technology ASM1184e 4-Port PCIe x1 Gen2 Packet Switch with a very long driver description)",
+      class: "System",
+      service: "pci",
+      manufacturer: "ASMedia Technology Inc.",
+      location: "PCI bus 2, device 0, function 0",
+      irqs: [-2147483626],
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_1481&SUBSYS_00000000&REV_00\\3&11583659&0&00",
+      name: "PCI Express Root Complex",
+      class: "System",
+      service: "pci",
+      manufacturer: "(Standard system devices)",
+      location: "PCI bus 0, device 0, function 0",
+      modeInUse: "none",
+      irqs: [],
+      support: null,
+      maxMessages: null,
+    }),
+    pciDev({
+      id: "PCI\\VEN_14C3&DEV_0616&SUBSYS_E616105B&REV_00\\4&3C9D1E2F&0&0030",
+      name: "MediaTek Wi-Fi 6E MT7922 (RZ616) Wireless LAN Card",
+      class: "Net",
+      service: "mtkwl6ex",
+      manufacturer: "MediaTek",
+      location: "PCI bus 8, device 0, function 0",
+      irqs: [-2147483625, -2147483624],
+      support: { lineBased: false, msi: true, msix: true },
+      maxMessages: 2,
+    }),
+    pciDev({
+      id: "PCI\\VEN_1022&DEV_1485&SUBSYS_14851022&REV_00\\3&11583659&0&FF",
+      name: "PCI Device",
+      class: null,
+      service: null,
+      manufacturer: null,
+      location: "PCI bus 12, device 0, function 1",
+      problemCode: 28,
+      modeInUse: "unknown",
+      irqs: [],
+      support: null,
+      maxMessages: null,
+      settings: { ...pciDev({ id: "x", name: "" }).settings, readable: false, registryPath: "HKLM\\SYSTEM\\CurrentControlSet\\Enum\\PCI\\VEN_1022&DEV_1485\\Device Parameters\\Interrupt Management" },
+    }),
+  ];
+  for (let i = 0; i < 8; i++) {
+    list.push(
+      pciDev({
+        id: `PCI\\VEN_1022&DEV_14DA&SUBSYS_00000000&REV_00\\3&11583659&0&${(0x10 + i).toString(16).toUpperCase()}`,
+        name: `PCI Express Root Port #${i + 1}`,
+        class: "System",
+        service: "pci",
+        manufacturer: "(Standard system devices)",
+        location: `PCI bus 0, device ${3 + i}, function 1`,
+        irqs: [-2147483623 + i],
+      }),
+    );
+  }
+  return list;
+}
+
+const INTERRUPT_DEVICES = buildInterruptDevices();
+
+/** A copy, so React sees a new inventory after a run changed a device. */
+function interruptInventory(): InterruptInventory {
+  return {
+    devices: INTERRUPT_DEVICES.map((d) => ({ ...d, settings: { ...d.settings }, savedOriginals: [...d.savedOriginals] })),
+    warnings: [],
+    scannedAt: BASE_TIME,
+    durationMs: 120,
+    elevated: ELEVATED,
+  };
+}
+
+const INTERRUPT_PLANS = new Map<string, InterruptPlan>();
+let interruptPlanSeq = 0;
+
+function interruptCurrent(d: PciDevice, field: InterruptField): number | null {
+  const s = d.settings;
+  if (field === "msiSupported") return s.msiSupported;
+  if (field === "messageNumberLimit") return s.messageNumberLimit;
+  if (field === "devicePriority") return s.devicePriority;
+  return s.devicePolicy === 4 ? s.assignmentSetOverride : null;
+}
+
+function interruptPlan(items: { id: string; field: InterruptField; value: number | null; undo: boolean }[]): InterruptPlan {
+  const plan: InterruptPlan = {
+    planId: `irq-plan-${++interruptPlanSeq}`,
+    items: items.map((c) => {
+      const d = INTERRUPT_DEVICES.find((x) => x.id === c.id);
+      return {
+        id: c.id,
+        name: d?.name ?? c.id,
+        field: c.field,
+        current: d ? interruptCurrent(d, c.field) : null,
+        new: c.value,
+        skipReason: null,
+        hints: d?.storageController ? d.hints : [],
+        undo: c.undo,
+      };
+    }),
+    expiresAt: BASE_TIME + 600,
+    restorePointAvailable: true,
+    rebootRequired: true,
+  };
+  INTERRUPT_PLANS.set(plan.planId, plan);
+  return plan;
+}
+
+function interruptUndoItems(only?: { id: string; field: InterruptField }) {
+  return INTERRUPT_DEVICES.flatMap((d) =>
+    d.savedOriginals
+      .filter((f) => !only || (only.id === d.id && only.field === f))
+      .map((field) => ({ id: d.id, field, value: null, undo: true })),
+  );
+}
+
+function applyInterruptPlanMock(a: Record<string, unknown> | undefined): InterruptRunResult {
+  const plan = INTERRUPT_PLANS.get(String(a?.planId));
+  if (!plan) throw "This review has expired.";
+  for (const i of plan.items) {
+    const d = INTERRUPT_DEVICES.find((x) => x.id === i.id);
+    if (!d) continue;
+    if (i.field === "msiSupported") d.settings.msiSupported = i.new;
+    else if (i.field === "messageNumberLimit") d.settings.messageNumberLimit = i.new;
+    else if (i.field === "devicePriority") d.settings.devicePriority = i.new;
+    else {
+      d.settings.devicePolicy = i.new === null ? null : 4;
+      d.settings.assignmentSetOverride = i.new;
+    }
+    if (i.undo) d.savedOriginals = d.savedOriginals.filter((f) => f !== i.field);
+    else if (!d.savedOriginals.includes(i.field)) d.savedOriginals.push(i.field);
+  }
+  return {
+    items: plan.items.map((i) => ({ id: i.id, name: i.name, field: i.field, ok: true, skipped: false, message: i.undo ? "Restored." : "Changed." })),
+    rebootRequired: true,
+    restorePoint: a?.restorePoint === true ? { ok: true, message: "Restore point created." } : null,
+    backupFile: "C:\\Users\\Alex\\AppData\\Local\\Optimizer\\backups\\interrupts-20260314-103000.reg",
+  };
+}
 
 // --- Services -------------------------------------------------------------------------------
 
@@ -1658,6 +1989,42 @@ const STARTUP_SCAN: StartupScan = {
   warnings: [],
 };
 
+function usbDev(p: Pick<UsbDevice, "name" | "vendorId" | "productId" | "speed"> & Partial<UsbDevice>): UsbDevice {
+  return { manufacturer: null, isHub: false, hubId: null, instanceId: null, service: null, problemCode: null, powerState: "d0", functions: [], ...p };
+}
+
+function usbPort(
+  number: number,
+  connectorId: string,
+  device: UsbDevice | null,
+  extra: Partial<UsbTopology["hubs"][number]["ports"][number]> = {},
+): UsbTopology["hubs"][number]["ports"][number] {
+  return {
+    number,
+    connectorId,
+    status: device ? "connected" : "noDevice",
+    supportsUsb2: true,
+    supportsUsb3: true,
+    userConnectable: true,
+    typeC: false,
+    debugCapable: false,
+    companion: null,
+    device,
+    ...extra,
+  };
+}
+
+const USB_MOUSE = usbDev({
+  name: "USB Gaming Mouse",
+  manufacturer: "Example Peripherals",
+  vendorId: 0x1234,
+  productId: 0x5678,
+  speed: "full",
+  instanceId: "USB\\VID_1234&PID_5678\\6&1",
+  service: "HidUsb",
+  functions: ["HID-compliant mouse"],
+});
+
 const USB_TOPOLOGY: UsbTopology = {
   controllers: [
     {
@@ -1680,6 +2047,16 @@ const USB_TOPOLOGY: UsbTopology = {
       attachmentNote: null,
       pciId: "1022:15B6",
     },
+    {
+      id: "PCI\\VEN_1B21&DEV_2142\\4&3",
+      name: "ASMedia USB 3.1 eXtensible Host Controller",
+      location: "PCI bus 2, device 0, function 0",
+      rootHubId: null,
+      error: "Couldn't open the root hub of this controller.",
+      attachment: "addOn",
+      attachmentNote: null,
+      pciId: "1B21:2142",
+    },
   ],
   hubs: [
     {
@@ -1687,43 +2064,67 @@ const USB_TOPOLOGY: UsbTopology = {
       controllerId: "PCI\\VEN_1022&DEV_43F7\\4&1",
       isRoot: true,
       ports: [
-        {
-          number: 1,
-          connectorId: "c1",
-          status: "connected",
-          supportsUsb2: true,
-          supportsUsb3: true,
-          userConnectable: true,
-          typeC: false,
-          debugCapable: false,
-          companion: null,
-          device: {
-            name: "USB Gaming Mouse",
-            manufacturer: "Example Peripherals",
-            vendorId: 0x1234,
-            productId: 0x5678,
-            speed: "full",
-            isHub: false,
-            hubId: null,
-            instanceId: "USB\\VID_1234&PID_5678\\6&1",
-            service: "HidUsb",
-            problemCode: null,
-            powerState: "d0",
-            functions: ["HID-compliant mouse"],
-          },
-        },
-        {
-          number: 2,
-          connectorId: "c2",
-          status: "noDevice",
-          supportsUsb2: true,
-          supportsUsb3: true,
-          userConnectable: true,
-          typeC: true,
-          debugCapable: false,
-          companion: null,
-          device: null,
-        },
+        usbPort(1, "c1", USB_MOUSE),
+        usbPort(2, "c2", null, { typeC: true }),
+        usbPort(
+          3,
+          "c4",
+          usbDev({ name: "Intel(R) Wireless Bluetooth(R)", manufacturer: "Intel Corporation", vendorId: 0x8087, productId: 0x0033, speed: "full", service: "BTHUSB", functions: ["Bluetooth Radio"] }),
+          { userConnectable: false, supportsUsb3: false },
+        ),
+        usbPort(
+          4,
+          "c5",
+          usbDev({
+            name: "USB3.0 Hub",
+            manufacturer: "GenesysLogic",
+            vendorId: 0x05e3,
+            productId: 0x0626,
+            speed: "super",
+            isHub: true,
+            hubId: "hub-ext-1",
+            instanceId: "USB\\VID_05E3&PID_0626\\6&4",
+            service: "USBHUB3",
+            functions: [],
+          }),
+        ),
+        usbPort(5, "c6", null, { supportsUsb3: false }),
+      ],
+    },
+    {
+      id: "hub-ext-1",
+      controllerId: "PCI\\VEN_1022&DEV_43F7\\4&1",
+      isRoot: false,
+      ports: [
+        usbPort(
+          1,
+          "d1",
+          usbDev({
+            name: "USB Composite Device (Studio Audio Interface Pro Max with multichannel firmware loader v2.1)",
+            manufacturer: "Focusrite Audio Engineering",
+            vendorId: 0x1235,
+            productId: 0x8211,
+            speed: "high",
+            instanceId: "USB\\VID_1235&PID_8211\\6&5",
+            service: "usbccgp",
+            functions: ["Studio Audio Interface", "Studio MIDI"],
+          }),
+        ),
+        usbPort(
+          2,
+          "d2",
+          usbDev({
+            name: "SanDisk Ultra USB 3.0",
+            manufacturer: "SanDisk",
+            vendorId: 0x0781,
+            productId: 0x5581,
+            speed: "super",
+            instanceId: "USB\\VID_0781&PID_5581\\6&6",
+            service: "USBSTOR",
+            functions: ["USB Mass Storage Device"],
+          }),
+        ),
+        usbPort(3, "d3", null),
       ],
     },
     {
@@ -1731,36 +2132,75 @@ const USB_TOPOLOGY: UsbTopology = {
       controllerId: "PCI\\VEN_1022&DEV_15B6\\4&2",
       isRoot: true,
       ports: [
-        {
-          number: 1,
-          connectorId: "c3",
-          status: "connected",
-          supportsUsb2: true,
-          supportsUsb3: true,
-          userConnectable: true,
-          typeC: false,
-          debugCapable: false,
-          companion: null,
-          device: {
+        usbPort(
+          1,
+          "c3",
+          usbDev({
             name: "USB Mechanical Keyboard",
             manufacturer: "Example Peripherals",
             vendorId: 0x4321,
             productId: 0x8765,
             speed: "high",
-            isHub: false,
-            hubId: null,
             instanceId: "USB\\VID_4321&PID_8765\\6&2",
             service: "HidUsb",
-            problemCode: null,
-            powerState: "d0",
             functions: ["HID Keyboard Device"],
-          },
-        },
+          }),
+        ),
+        usbPort(
+          2,
+          "c7",
+          usbDev({ name: "Unknown USB Device (Device Descriptor Request Failed)", vendorId: 0x0000, productId: 0x0000, speed: "unknown", problemCode: 43, powerState: null }),
+        ),
+        usbPort(3, "c8", null, { status: "enumerating" }),
+        usbPort(4, "c9", null, { typeC: true }),
       ],
     },
   ],
   warnings: [],
 };
+
+/** Descriptor details of the device on a hub port (the popup reads them on demand). */
+function usbDeviceDetails(hubId: string, port: number): UsbDeviceDetails {
+  const dev = USB_TOPOLOGY.hubs.find((h) => h.id === hubId)?.ports.find((p) => p.number === port)?.device;
+  if (!dev) throw "No device on this port.";
+  const input = (address: number, interval: number, iface = 0, cls = 3, sub = 1, proto = 2) => ({
+    interface: iface,
+    class: cls,
+    subclass: sub,
+    protocol: proto,
+    address,
+    attributes: 3,
+    maxPacketRaw: 8,
+    packetBytes: 8,
+    bInterval: interval,
+    intervalUs: interval * 1000,
+    open: true,
+    altSetting: 0,
+    altSettings: [0],
+    packetBytesMin: 8,
+    packetBytesMax: 8,
+    ssMaxBurst: null,
+    ssBytesPerInterval: null,
+  });
+  const base: UsbDeviceDetails = {
+    vendorId: dev.vendorId,
+    productId: dev.productId,
+    usbVersion: dev.isHub ? "3.0" : "2.0",
+    maxPowerMa: 100,
+    selfPowered: false,
+    superspeedCapable: false,
+    superspeedPlusCapable: false,
+    pollIntervalUs: null,
+    maxPacket0: 64,
+    endpoints: [],
+  };
+  if (dev.vendorId === 0x1234) return { ...base, pollIntervalUs: 1000, endpoints: [input(0x81, 1)] };
+  if (dev.vendorId === 0x4321) {
+    return { ...base, superspeedCapable: true, pollIntervalUs: 1000, endpoints: [input(0x81, 1, 0, 3, 1, 1), input(0x82, 1, 1, 3, 0, 0), { ...input(0x03, 10, 1, 3, 0, 0), address: 0x03, open: false, altSetting: null }] };
+  }
+  if (dev.vendorId === 0x1235) return { ...base, maxPowerMa: 500, usbVersion: "2.0", endpoints: [{ ...input(0x01, 1, 1, 1, 2, 0), attributes: 5, packetBytes: 288, maxPacketRaw: 288, intervalUs: 1000 }] };
+  return base;
+}
 
 // ---------------------------------------------------------------------------------------------
 // IPC mock
@@ -2008,7 +2448,14 @@ const HANDLERS: Record<string, Handler> = {
   hardware_inventory: () => INVENTORY,
   open_windows_update: () => null,
   legal_doc: () => LEGAL_TEXT,
-  list_interrupt_devices: () => INTERRUPTS,
+  list_interrupt_devices: () => interruptInventory(),
+  plan_interrupt_changes: (a) =>
+    interruptPlan(((a?.changes as { id: string; field: InterruptField; value: number | null }[] | undefined) ?? []).map((c) => ({ ...c, undo: false }))),
+  plan_undo_interrupts: () => interruptPlan(interruptUndoItems()),
+  plan_undo_interrupt: (a) => interruptPlan(interruptUndoItems({ id: String(a?.id), field: a?.field as InterruptField })),
+  apply_interrupt_plan: (a) => applyInterruptPlanMock(a),
+  reveal_interrupt_backup: () => null,
+  usb_device_details: (a) => usbDeviceDetails(String(a?.hubId), Number(a?.port)),
   ethernet_settings: () => ETHERNET_SETTINGS,
   plan_tweaks: (a) => tweakPlan((a?.changes as TweakChangeArg[] | undefined) ?? []),
   plan_revert_all_tweaks: () =>
@@ -2244,6 +2691,14 @@ async function runStep(step: string): Promise<void> {
       // React tracks the value itself: go through the native setter so its change event fires.
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, rest.slice(j + 1));
       el.dispatchEvent(new Event("input", { bubbles: true }));
+      break;
+    }
+    case "select": {
+      const j = rest.indexOf("|");
+      if (j < 0) throw new Error(`bad select step (select:<css>|<value>): ${step}`);
+      const el = need<HTMLSelectElement>(rest.slice(0, j));
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(el, rest.slice(j + 1));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
       break;
     }
     case "css": {

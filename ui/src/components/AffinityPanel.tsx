@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   commands,
   type CpuTopology,
@@ -8,6 +8,7 @@ import {
   type PciDevice,
 } from "../bindings";
 import { TradeoffHint } from "./TradeoffHint";
+import { Button, Checkbox, Dialog, Notice } from "./ui";
 import {
   coreKind,
   currentAffinity,
@@ -34,6 +35,32 @@ function hex(mask: number): string {
 function sameAsCurrent(selection: number | null, current: ReturnType<typeof currentAffinity>): boolean {
   if (selection === null) return current.kind === "default";
   return current.kind === "mask" && current.mask === selection;
+}
+
+/** The group's select-all box. The shared Checkbox has no ref prop: the indeterminate state is set on its input through a wrapper. */
+function GroupCheckbox({
+  label,
+  checked,
+  indeterminate,
+  disabled,
+  onChange,
+}: {
+  label: ReactNode;
+  checked: boolean;
+  indeterminate: boolean;
+  disabled: boolean;
+  onChange: () => void;
+}) {
+  const wrap = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const input = wrap.current?.querySelector("input");
+    if (input) input.indeterminate = indeterminate;
+  });
+  return (
+    <span ref={wrap} className="aff-group-head-wrap">
+      <Checkbox className="aff-group-head" label={label} checked={checked} disabled={disabled} onChange={onChange} />
+    </span>
+  );
 }
 
 export default function AffinityPanel({ controllerId, controllerName }: { controllerId: string; controllerName: string }) {
@@ -173,12 +200,12 @@ export default function AffinityPanel({ controllerId, controllerName }: { contro
     if (error) {
       return (
         <div>
-          <p role="alert" className="notice error">
+          <Notice tone="error" role="alert">
             {error}
-          </p>
-          <button type="button" className="button small" onClick={() => load(true)}>
+          </Notice>
+          <Button size="small" onClick={() => load(true)}>
             Retry
-          </button>
+          </Button>
         </div>
       );
     }
@@ -228,20 +255,14 @@ export default function AffinityPanel({ controllerId, controllerName }: { contro
         {canEdit && (
           <>
             <div className="aff-presets">
-              <button type="button" className="button small" disabled={busy} onClick={() => setSelection(null)}>
+              <Button size="small" disabled={busy} onClick={() => setSelection(null)}>
                 Windows default
-              </button>
+              </Button>
               {topology.l3Groups.length > 1 &&
                 topology.l3Groups.map((g, i) => (
-                  <button
-                    key={`p${i}`}
-                    type="button"
-                    className="button small"
-                    disabled={busy}
-                    onClick={() => setSelection(g.mask)}
-                  >
+                  <Button key={`p${i}`} size="small" disabled={busy} onClick={() => setSelection(g.mask)}>
                     {`CCD ${i + 1}${g.vCache ? " (V-Cache)" : ""}`}
-                  </button>
+                  </Button>
                 ))}
             </div>
             {groups.map((g) => {
@@ -250,18 +271,13 @@ export default function AffinityPanel({ controllerId, controllerName }: { contro
               const some = !all && maskToCpus(g.mask).some((c) => hasAll(mask, Number(1n << BigInt(c))));
               return (
                 <div key={g.key} className="aff-group">
-                  <label className="check aff-group-head">
-                    <input
-                      type="checkbox"
-                      checked={all}
-                      ref={(el) => {
-                        if (el) el.indeterminate = some;
-                      }}
-                      disabled={busy}
-                      onChange={() => setSelection(toggleCpus(mask, maskToCpus(g.mask)))}
-                    />
-                    <span>{g.title}</span>
-                  </label>
+                  <GroupCheckbox
+                    label={<span>{g.title}</span>}
+                    checked={all}
+                    indeterminate={some}
+                    disabled={busy}
+                    onChange={() => setSelection(toggleCpus(mask, maskToCpus(g.mask)))}
+                  />
                   <div className="aff-cores">
                     {cores.map((core) => {
                       const kind = coreKind(topology, core);
@@ -300,24 +316,32 @@ export default function AffinityPanel({ controllerId, controllerName }: { contro
               {selection !== null && selection !== 0 && <span className="muted-inline"> ({hex(selection)})</span>}
             </p>
             <div className="actions">
-              <button
-                type="button"
-                className="button primary"
-                disabled={busy || unchanged || selection === 0 || plan !== null}
-                onClick={review}
-              >
+              <Button variant="primary" disabled={busy || unchanged || selection === 0 || plan !== null} onClick={review}>
                 {planning ? "Reviewing..." : "Review change"}
-              </button>
+              </Button>
               {canRestore && plan === null && (
-                <button type="button" className="button" disabled={busy} onClick={restoreOriginal}>
+                <Button disabled={busy} onClick={restoreOriginal}>
                   Restore original
-                </button>
+                </Button>
               )}
             </div>
           </>
         )}
         {plan && (
-          <div className="notice confirm">
+          <Dialog
+            title={controllerName}
+            onCancel={() => !applying && cancel()}
+            actions={
+              <>
+                <Button variant="primary" disabled={applying || plan.items.every((i) => i.skipReason !== null)} onClick={apply}>
+                  {applying ? "Applying..." : "Apply"}
+                </Button>
+                <Button disabled={applying} onClick={cancel}>
+                  Cancel
+                </Button>
+              </>
+            }
+          >
             {planIsUndo && <p>Restore the original affinity setting for this controller.</p>}
             <ul className="review-list">
               {plan.items.map((i) => (
@@ -332,41 +356,25 @@ export default function AffinityPanel({ controllerId, controllerName }: { contro
             </ul>
             {plan.rebootRequired && <p>A restart is required for this change to take effect.</p>}
             {plan.restorePointAvailable && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={restorePoint}
-                  disabled={applying}
-                  onChange={(e) => setRestorePoint(e.currentTarget.checked)}
-                />
-                Create a restore point first (recommended)
-              </label>
+              <Checkbox
+                label="Create a restore point first (recommended)"
+                checked={restorePoint}
+                disabled={applying}
+                onChange={(e) => setRestorePoint(e.currentTarget.checked)}
+              />
             )}
             {applying && restorePoint && plan.restorePointAvailable && (
               <p className="muted-inline">Creating a restore point&hellip; this can take a minute.</p>
             )}
-            <div className="actions">
-              <button
-                type="button"
-                className="button primary"
-                disabled={applying || plan.items.every((i) => i.skipReason !== null)}
-                onClick={apply}
-              >
-                {applying ? "Applying..." : "Apply"}
-              </button>
-              <button type="button" className="button" disabled={applying} onClick={cancel}>
-                Cancel
-              </button>
-            </div>
-          </div>
+          </Dialog>
         )}
         {actionError && (
-          <p role="alert" className="result bad">
+          <Notice tone="error" role="alert">
             {actionError}
-          </p>
+          </Notice>
         )}
         {result && (
-          <div className="notice info" role="status">
+          <Notice tone="info" role="status">
             <ul className="review-list">
               {result.items.map((r) => (
                 <li key={`${r.id}\n${r.field}`}>
@@ -378,7 +386,7 @@ export default function AffinityPanel({ controllerId, controllerName }: { contro
               <p className={result.restorePoint.ok ? "" : "result bad"}>{result.restorePoint.message}</p>
             )}
             {result.items.some((r) => r.ok && !r.skipped) && <p>Restart Windows to apply.</p>}
-          </div>
+          </Notice>
         )}
       </div>
     );

@@ -302,10 +302,6 @@
   animation: sec-switch-pulse 1.2s ease-in-out infinite;
 }
 
-.changes {
-  margin-top: 16px;
-}
-
 dl {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
@@ -476,11 +472,6 @@ dd {
   .panels {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.panel h2 {
-  margin: 4px 0 8px;
-  font-size: 14px;
 }
 
 .path {
@@ -1247,9 +1238,12 @@ td .button.small + .button.small {
 }
 
 .usb-panel {
-  overflow: visible;
   min-width: 0;
-  margin-bottom: 12px;
+  margin-bottom: var(--sp-5);
+}
+
+.usb-page .notice > p {
+  margin: 0 0 var(--sp-4);
 }
 
 .usb-diagram {
@@ -1258,27 +1252,12 @@ td .button.small + .button.small {
   min-width: 0;
 }
 
-.usb-refresh-note,
-.usb-error {
-  color: var(--high);
-  margin: 0 0 8px;
-  font-size: 12px;
-}
-
 .usb-error {
   min-width: 0;
   margin: 6px 0 0 12px;
-  overflow-wrap: anywhere;
-}
-
-.usb-warnings {
-  margin: 0 0 12px;
-  padding-left: 18px;
+  color: var(--high);
   font-size: 12px;
-}
-
-.usb-hint {
-  margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 
 .usb-none {
@@ -1314,7 +1293,7 @@ td .button.small + .button.small {
   padding: 8px 10px;
   border: 2px solid var(--border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
 }
 
 .usb-controller-name,
@@ -1390,11 +1369,6 @@ td .button.small + .button.small {
   color: var(--muted);
   font-size: 11px;
   overflow-wrap: anywhere;
-}
-
-.usb-legend {
-  margin: 0 0 8px;
-  font-size: 12px;
 }
 
 .usb-branch {
@@ -1509,7 +1483,7 @@ td .button.small + .button.small {
 .usb-tile.selected,
 .usb-trow.selected {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, var(--surface));
 }
 
 .usb-tile-top {
@@ -1615,7 +1589,7 @@ td .button.small + .button.small {
 
 .usb-device.selected {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, var(--surface));
 }
 
 .usb-device-name {
@@ -1624,15 +1598,15 @@ td .button.small + .button.small {
   min-width: 0;
 }
 
-/* Detail popup */
+/* Detail popup: the one dimmed backdrop; the panel itself is opaque, with the dialog surface tokens. */
 .usb-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-pop);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: var(--sp-6);
   background: color-mix(in srgb, var(--bg, #000) 30%, rgb(0 0 0 / 0.5));
 }
 
@@ -1644,15 +1618,15 @@ td .button.small + .button.small {
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  border-radius: var(--r-l);
+  box-shadow: var(--shadow-pop);
 }
 
 .usb-popup-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px 6px;
+  gap: var(--sp-4);
+  padding: var(--sp-6) var(--sp-6) var(--sp-4);
 }
 
 .usb-popup-titles {
@@ -1662,86 +1636,42 @@ td .button.small + .button.small {
 
 .usb-popup-head .usb-path {
   margin: 0;
+  font-size: var(--fs-l);
+  font-weight: 600;
 }
 
 .usb-popup-sub {
-  margin: 2px 0 0;
+  margin: var(--sp-2) 0 0;
   min-width: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   overflow-wrap: anywhere;
 }
 
 .usb-popup-note {
-  margin: 8px 0 0;
-  font-size: 12px;
+  margin: var(--sp-4) 0 0;
+  font-size: var(--fs-s);
   overflow-wrap: anywhere;
 }
 
-.usb-popup-close {
+/* Close and Back: shared small buttons showing a single glyph. */
+.button.usb-popup-close,
+.button.usb-popup-back {
   flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
+  min-width: var(--control-h-s);
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
   font-size: 18px;
   line-height: 1;
-  cursor: pointer;
 }
 
-.usb-popup-close:hover {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-}
-
-.usb-popup-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.usb-popup-back {
-  flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.usb-popup-back:hover {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-}
-
-.usb-popup-back:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.usb-linkbtn {
+/* The Endpoints value: a plain button that reads as a link and wraps like text. */
+.button.usb-linkbtn {
   min-width: 0;
-  max-width: 100%;
+  min-height: 0;
   padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
   text-align: left;
-  cursor: pointer;
+  white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.usb-linkbtn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .usb-ep-wrap {
@@ -1796,8 +1726,7 @@ td .button.small + .button.small {
 .usb-popup-body {
   min-height: 0;
   overflow-y: auto;
-  overflow-x: hidden;
-  padding: 0 12px 12px;
+  padding: 0 var(--sp-6) var(--sp-6);
 }
 
 .usb-path {
@@ -1865,55 +1794,49 @@ td .button.small + .button.small {
   font-size: 12px;
 }
 
+.aff-group-head-wrap {
+  display: block;
+}
+
+/* One CPU: a toggle button in the shared control look; pressed = accent. */
 .aff-cpu {
-  min-width: 28px;
-  padding: 2px 6px;
+  min-width: var(--control-h-s);
+  min-height: var(--control-h-s);
+  padding: 0 var(--sp-3);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-s);
   background: var(--surface);
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 
-.aff-cpu[aria-pressed="true"] {
+.aff-cpu:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.aff-cpu:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.aff-cpu[aria-pressed="true"],
+.aff-cpu[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
 }
 
 .aff-cpu:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
-.usb-dl {
-  display: block;
-  margin: 0;
-}
-
-.usb-dl-row {
-  display: grid;
-  grid-template-columns: 130px minmax(0, 1fr);
-  gap: 12px;
-  padding: 2px 0;
-}
-
-.usb-dl dt {
-  color: var(--muted);
-}
-
-.usb-dl dd {
-  min-width: 0;
-  margin: 0;
-  word-break: normal;
-  overflow-wrap: anywhere;
-}
-
-.usb-dl dt {
-  min-width: 0;
-  overflow-wrap: anywhere;
+/* Popup facts: the shared KeyValue with a fixed label column. */
+.usb-kv {
+  grid-template-columns: minmax(0, 130px) minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-5);
 }
 
 .usb-dd-hint {
@@ -1978,9 +1901,13 @@ td .button.small + .button.small {
 }
 
 @media (max-width: 1000px) {
-  .usb-dl-row {
+  .usb-kv {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+
+  .usb-kv dd {
+    margin-bottom: var(--sp-2);
   }
 }
 
@@ -2918,7 +2845,6 @@ td .button.small + .button.small {
   min-height: 0;
 }
 
-.su-journal-open .su-changes > .btn,
 .su-journal-open .su-changes > button {
   flex: none;
   align-self: flex-start;
@@ -2967,6 +2893,205 @@ td .button.small + .button.small {
     padding-right: 0;
     visibility: hidden;
   }
+}
+
+/* ---- Interrupts page -------------------------------------------------------------------------------------------- */
+
+/* The page-fill column needs its host: App keeps this page mounted inside a wrapper div that is hidden while another page shows. */
+.content[data-layout="fill"] .content-inner > div:not([hidden]):has(> .page-fill) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.interrupts .page-intro {
+  padding-right: 0;
+}
+
+.toolbar input.irq-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+/* The table's own scroll area (components.css .table-scroll); also the size container. */
+.irq-scroll {
+  container-type: inline-size;
+}
+
+.irq-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.irq-table th.irq-c-name,
+.irq-table td.irq-c-name {
+  width: 34%;
+}
+
+.irq-name-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.irq-c-name .chip {
+  margin-left: var(--sp-3);
+}
+
+.irq-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row whose context menu is open. */
+.irq-row.menu {
+  background: var(--selected);
+}
+
+/* The open row's editor: inside the table, wrapping instead of scrolling. */
+.irq-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-6);
+  min-width: 0;
+  margin: var(--sp-5) 0 0;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--surface);
+}
+
+.irq-editor legend {
+  padding: 0 var(--sp-3);
+  color: var(--muted);
+}
+
+.irq-editor label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.irq-editor .input {
+  width: 9em;
+}
+
+.irq-editor > p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+/* The edit buttons share the filter row and sit at its end. */
+.irq-edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin-left: auto;
+}
+
+/* A review or the results sit between the toolbar and the table: they shrink and scroll inside their own bounded box, the table gives up height. */
+.interrupts > .dialog,
+.interrupts > .irq-results {
+  flex: 0 1 auto;
+  min-height: 150px;
+  margin: 0 0 var(--sp-5);
+}
+
+.interrupts > .dialog {
+  display: flex;
+  flex-direction: column;
+}
+
+.interrupts > .dialog > .dialog-title,
+.interrupts > .dialog > .dialog-actions {
+  flex: none;
+}
+
+.interrupts > .dialog > .dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.interrupts > .irq-results {
+  display: flex;
+  flex-direction: column;
+}
+
+.interrupts > .irq-results > .card-header {
+  flex: none;
+}
+
+.interrupts > .irq-results > .card-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.irq-results-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.irq-results .actions {
+  flex: none;
+  margin-bottom: 0;
+}
+
+.irq-panel-open .irq-scroll {
+  min-height: 72px;
+}
+
+.irq-journal-open .irq-scroll {
+  min-height: 96px;
+}
+
+.interrupts .dialog-body > p {
+  margin: 0 0 var(--sp-4);
+}
+
+.interrupts .dialog-body > p:last-child {
+  margin-bottom: 0;
+}
+
+/* History: below the table, never inside its scroll area; an open list scrolls inside a short region of its own. */
+.irq-changes {
+  margin-top: var(--sp-5);
+}
+
+.irq-journal {
+  max-height: min(180px, 30vh);
+  overflow-y: auto;
+}
+
+.irq-journal-open .irq-changes {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.irq-journal-open .irq-changes > .button {
+  flex: none;
+  align-self: flex-start;
+}
+
+.irq-journal-open .irq-journal {
+  flex: 0 1 auto;
+  min-height: 72px;
+}
+
+.irq-journal .journal {
+  margin-top: var(--sp-3);
+}
+
+.irq-journal li {
+  overflow-wrap: anywhere;
 }
 
 /* Settings + MCP panel */

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type HTMLAttributes } from "react";
 import {
   commands,
   type InterruptChange,
@@ -9,7 +9,8 @@ import {
   type JournalEntry,
   type PciDevice,
 } from "../bindings";
-import { AlertDialog } from "../components/AlertDialog";
+import ContextMenu from "../components/ContextMenu";
+import { Button, Card, Checkbox, Chip, Dialog, Notice, PageHeader, SearchField, Select, SortHeader, TableScroll, TextField, Toolbar, useContextMenu } from "../components/ui";
 import { JournalList } from "../components/JournalList";
 import { TradeoffHint } from "../components/TradeoffHint";
 import { describeError } from "../lib/errors";
@@ -57,6 +58,8 @@ export default function Interrupts() {
   const [expired, setExpired] = useState(false);
   const beginLoad = useLatestRequest();
   const beginHistory = useLatestRequest();
+  const menu = useContextMenu<string>();
+  const { target: menuTarget, close: closeMenu } = menu;
 
   const refreshHistory = useCallback(() => {
     const current = beginHistory();
@@ -193,85 +196,83 @@ export default function Interrupts() {
     }
   }
 
-  function header(key: SortKey, label: string) {
-    const active = sortKey === key;
-    return (
-      <th key={key} aria-sort={active ? (sortDesc ? "descending" : "ascending") : "none"}>
-        <button type="button" className="th-button" onClick={() => sortBy(key)}>
-          {label}
-          {active ? (sortDesc ? " ▾" : " ▴") : ""}
-        </button>
-      </th>
-    );
-  }
+  const menuRow = menuTarget ? visible.find((d) => d.id === menuTarget.value) : undefined;
+  // The row can vanish after a rescan or a filter change: close its menu with it.
+  useEffect(() => {
+    if (menuTarget && !menuRow) closeMenu();
+  }, [menuTarget, menuRow, closeMenu]);
+
+  const toggleRow = (id: string) => setExpanded((cur) => (cur === id ? null : id));
+  const panelOpen = plan !== null || result !== null;
 
   return (
-    <section>
-      <div className="title-row">
-        <h1>Interrupts</h1>
-        <button type="button" className="button" onClick={() => void load()} disabled={loading || planning || applying}>
-          {loading ? "Scanning..." : "Rescan"}
-        </button>
-      </div>
-      <p className="muted">
-        How each PCI device signals interrupts, read from the device registry. These are hints to Windows, never
-        limits; changes need a restart to take effect.
-      </p>
-      {inventory && !editable && (
-        <p className="muted">Run the app as administrator to change interrupt settings.</p>
-      )}
-      <p className="muted">
-        {inventory ? `${devices.length} devices, ${msiCount} using MSI` : "Scanning devices..."}
-      </p>
+    <section className={`page page-fill interrupts${panelOpen ? " irq-panel-open" : ""}${showHistory ? " irq-journal-open" : ""}`}>
+      <PageHeader
+        title="Interrupts"
+        actions={
+          <Button onClick={() => void load()} disabled={loading || planning || applying}>
+            {loading ? "Scanning..." : "Rescan"}
+          </Button>
+        }
+      >
+        <p>
+          How each PCI device signals interrupts, read from the device registry. These are hints to Windows, never
+          limits; changes need a restart to take effect.
+        </p>
+        {inventory && !editable && <p>Run the app as administrator to change interrupt settings.</p>}
+        <p>{inventory ? `${devices.length} devices, ${msiCount} using MSI` : "Scanning devices..."}</p>
+      </PageHeader>
 
       {inventory?.warnings.map((w) => (
-        <p key={w} className="notice">
-          {w}
-        </p>
+        <Notice key={w}>{w}</Notice>
       ))}
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
 
-      <div className="toolbar wrap">
-        <input
-          type="search"
+      <Toolbar>
+        <SearchField
+          className="irq-search"
           placeholder="Filter by name, class or driver"
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
           aria-label="Filter devices"
         />
-        <label className="check">
-          <input type="checkbox" checked={hideNone} onChange={(e) => setHideNone(e.currentTarget.checked)} />
-          Hide devices without interrupts
-        </label>
-      </div>
-
-      {editable && (
-        <div className="toolbar wrap">
-          <button
-            type="button"
-            className="button primary"
-            disabled={edits.size === 0 || hasInvalidLimit || planning || applying}
-            onClick={review}
-          >
-            Review {edits.size} change{edits.size === 1 ? "" : "s"}
-          </button>
-          <button type="button" className="button" disabled={planning || applying} onClick={reviewUndo}>
-            Undo all changes
-          </button>
-        </div>
-      )}
+        <Checkbox label="Hide devices without interrupts" checked={hideNone} onChange={(e) => setHideNone(e.currentTarget.checked)} />
+        {editable && (
+          <div className="irq-edit-bar">
+            <Button variant="primary" disabled={edits.size === 0 || hasInvalidLimit || planning || applying} onClick={review}>
+              Review {edits.size} change{edits.size === 1 ? "" : "s"}
+            </Button>
+            <Button disabled={planning || applying} onClick={reviewUndo}>
+              Undo all changes
+            </Button>
+          </div>
+        )}
+      </Toolbar>
 
       {plan && (
-        <AlertDialog labelledBy="interrupts-review-title" onCancel={() => !applying && cancelReview()}>
-          <p>
-            <strong id="interrupts-review-title">
-              Review {plan.items.length} change{plan.items.length === 1 ? "" : "s"}
-            </strong>
-          </p>
+        <Dialog
+          title={`Review ${plan.items.length} change${plan.items.length === 1 ? "" : "s"}`}
+          onCancel={() => !applying && cancelReview()}
+          actions={
+            <>
+              <Button variant="primary" disabled={!plan.rebootRequired || applying || expired} onClick={apply}>
+                {applying ? "Applying..." : "Apply changes"}
+              </Button>
+              {expired && (
+                <Button disabled={planning} onClick={() => startPlan(planKind)}>
+                  Review again
+                </Button>
+              )}
+              <Button disabled={applying} onClick={cancelReview}>
+                Cancel
+              </Button>
+            </>
+          }
+        >
           <ul className="review-list">
             {plan.items.map((i) => (
               <li key={editKey(i.id, i.field)}>
@@ -287,91 +288,65 @@ export default function Interrupts() {
           </ul>
           {plan.rebootRequired && <p>A restart is required for these changes to take effect.</p>}
           {plan.restorePointAvailable && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={restorePoint}
-                disabled={applying}
-                onChange={(e) => setRestorePoint(e.currentTarget.checked)}
-              />
-              Create a restore point first (recommended: a wrong setting on some devices can stop Windows from
-              booting)
-            </label>
+            <Checkbox
+              label="Create a restore point first (recommended: a wrong setting on some devices can stop Windows from booting)"
+              checked={restorePoint}
+              disabled={applying}
+              onChange={(e) => setRestorePoint(e.currentTarget.checked)}
+            />
           )}
           {applying && restorePoint && plan.restorePointAvailable && (
             <p className="muted-inline">Creating a restore point&hellip; this can take a minute.</p>
           )}
           {dialogError && (
-            <p role="alert" className="result bad">
+            <Notice tone="error" role="alert">
               {dialogError}
-            </p>
+            </Notice>
           )}
-          <div className="actions">
-            <button
-              type="button"
-              className="button primary"
-              disabled={!plan.rebootRequired || applying || expired}
-              onClick={apply}
-            >
-              {applying ? "Applying..." : "Apply changes"}
-            </button>
-            {expired && (
-              <button type="button" className="button" disabled={planning} onClick={() => startPlan(planKind)}>
-                Review again
-              </button>
-            )}
-            <button type="button" className="button" disabled={applying} onClick={cancelReview}>
-              Cancel
-            </button>
-          </div>
-        </AlertDialog>
+        </Dialog>
       )}
 
       {result && (
-        <div className="notice info" role="status">
-          <p>
-            <strong>Results</strong>
-          </p>
-          <ul className="review-list">
-            {result.items.map((r) => (
-              <li key={editKey(r.id, r.field)}>
-                <strong>{r.name}</strong> ({fieldLabel(r.field)}):{" "}
-                {r.skipped ? (
-                  <span className="muted-inline">{r.message}</span>
-                ) : r.ok ? (
-                  <span className="result ok">{r.message}</span>
-                ) : (
-                  <span className="result bad">{r.message}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-          {result.restorePoint && (
-            <p className={result.restorePoint.ok ? "" : "result bad"}>{result.restorePoint.message}</p>
-          )}
-          {result.backupFile && (
-            <p>
-              Registry backup saved: <span className="mono">{basename(result.backupFile)}</span>{" "}
-              <button type="button" className="button small" onClick={revealBackup}>
-                Show backup
-              </button>
-            </p>
-          )}
-          {result.rebootRequired && <p>Restart Windows to apply the changes.</p>}
-          <div className="actions">
-            <button type="button" className="button" onClick={() => setResult(null)}>
-              Dismiss
-            </button>
+        <Card title="Results" role="status" className="irq-results">
+          <div className="irq-results-scroll">
+            <ul className="review-list">
+              {result.items.map((r) => (
+                <li key={editKey(r.id, r.field)}>
+                  <strong>{r.name}</strong> ({fieldLabel(r.field)}):{" "}
+                  {r.skipped ? (
+                    <span className="muted-inline">{r.message}</span>
+                  ) : r.ok ? (
+                    <span className="result ok">{r.message}</span>
+                  ) : (
+                    <span className="result bad">{r.message}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {result.restorePoint &&
+              (result.restorePoint.ok ? <p>{result.restorePoint.message}</p> : <Notice tone="error">{result.restorePoint.message}</Notice>)}
+            {result.backupFile && (
+              <p>
+                Registry backup saved: <span className="mono">{basename(result.backupFile)}</span>{" "}
+                <Button size="small" onClick={revealBackup}>
+                  Show backup
+                </Button>
+              </p>
+            )}
+            {result.rebootRequired && <p>Restart Windows to apply the changes.</p>}
           </div>
-        </div>
+          <div className="actions">
+            <Button onClick={() => setResult(null)}>Dismiss</Button>
+          </div>
+        </Card>
       )}
 
-      <div className="table-wrap">
-        <table>
+      <TableScroll className="irq-scroll">
+        <table className="irq-table">
           <thead>
             <tr>
-              {header("name", "Device")}
-              {header("mode", "Mode in use")}
+              <SortHeader className="irq-c-name" label="Device" sortKey="name" activeKey={sortKey} descending={sortDesc} onSort={sortBy} />
+              <SortHeader label="Mode in use" sortKey="mode" activeKey={sortKey} descending={sortDesc} onSort={sortBy} />
               <th>MSI capability</th>
               <th>MSI setting</th>
               <th>Message limit</th>
@@ -384,7 +359,9 @@ export default function Interrupts() {
                 key={d.id}
                 device={d}
                 open={expanded === d.id}
-                onToggle={() => setExpanded(expanded === d.id ? null : d.id)}
+                onToggle={() => toggleRow(d.id)}
+                menuProps={menu.bind(d.id)}
+                menuActive={menuTarget?.value === d.id}
                 editable={editable}
                 edits={edits}
                 limitDraft={limitDrafts.get(d.id)}
@@ -395,21 +372,40 @@ export default function Interrupts() {
           </tbody>
         </table>
         {inventory && visible.length === 0 && <p className="muted pad">No devices match.</p>}
-      </div>
+      </TableScroll>
 
-      <div className="changes">
-        <button type="button" className="button" aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
+      <div className="irq-changes">
+        <Button aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
           {showHistory ? "Hide history" : "History"}
-        </button>
+        </Button>
         {showHistory && (
-          <JournalList
-            entries={history}
-            error={historyError}
-            emptyText="Nothing has been changed yet."
-            title={(h) => `${interruptKindLabel(h.kind)} ${journalTargetName(h.detail, h.targetId)}`}
-          />
+          <div className="irq-journal">
+            <JournalList
+              entries={history}
+              error={historyError}
+              emptyText="Nothing has been changed yet."
+              title={(h) => `${interruptKindLabel(h.kind)} ${journalTargetName(h.detail, h.targetId)}`}
+            />
+          </div>
         )}
       </div>
+
+      {menuTarget && menuRow && (
+        <ContextMenu
+          key={`${menuTarget.value}:${menuTarget.x}:${menuTarget.y}`}
+          x={menuTarget.x}
+          y={menuTarget.y}
+          items={[
+            {
+              kind: "action",
+              label: expanded === menuRow.id ? "Hide details" : "Show details",
+              onSelect: () => toggleRow(menuRow.id),
+            },
+          ]}
+          onClose={closeMenu}
+          label={`${menuRow.name} actions`}
+        />
+      )}
     </section>
   );
 }
@@ -422,6 +418,9 @@ interface RowProps {
   device: PciDevice;
   open: boolean;
   onToggle: () => void;
+  /** `useContextMenu().bind(id)`: right click, the ContextMenu key and Shift+F10 open the row's menu. */
+  menuProps: Pick<HTMLAttributes<HTMLElement>, "onContextMenu" | "onKeyDown">;
+  menuActive: boolean;
   editable: boolean;
   edits: Map<string, InterruptChange>;
   limitDraft: string | undefined;
@@ -440,7 +439,7 @@ function fromSelect(text: string): number | null | undefined {
   return text === "none" ? null : Number(text);
 }
 
-function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onEdit, onLimitDraft }: RowProps) {
+function DeviceRow({ device: d, open, onToggle, menuProps, menuActive, editable, edits, limitDraft, onEdit, onLimitDraft }: RowProps) {
   const s = d.settings;
   const msiEdit = edits.get(editKey(d.id, "msiSupported"));
   const limitEdit = edits.get(editKey(d.id, "messageNumberLimit"));
@@ -450,13 +449,16 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
   return (
     <Fragment>
       <tr
-        className={`row ${open ? "open" : ""}`}
+        data-irq-row={d.id}
+        className={`row irq-row${open ? " open" : ""}${menuActive ? " menu" : ""}`}
         onClick={onToggle}
+        tabIndex={0}
+        {...menuProps}
       >
-        <td className="trunc" title={d.name}>
+        <td className="irq-c-name" title={d.name}>
           <button
             type="button"
-            className="row-toggle"
+            className="row-toggle irq-name-text"
             aria-expanded={open}
             onClick={(ev) => {
               ev.stopPropagation();
@@ -465,9 +467,9 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
           >
             {d.name}
           </button>
-          {d.class && <span className="chip plain">{d.class}</span>}
-          {d.storageController && <span className="chip plain">Storage controller</span>}
-          {d.problemCode !== null && <span className="chip plain">Problem code {d.problemCode}</span>}
+          {d.class && <Chip>{d.class}</Chip>}
+          {d.storageController && <Chip>Storage controller</Chip>}
+          {d.problemCode !== null && <Chip>Problem code {d.problemCode}</Chip>}
         </td>
         <td>{modeLabel(d)}</td>
         <td>{supportLabel(d.support, d.maxMessages)}</td>
@@ -518,11 +520,11 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
               <TradeoffHint key={h.text} hint={h} />
             ))}
             {editable && (
-              <fieldset className="changes">
+              <fieldset className="irq-editor">
                 <legend>Change</legend>
                 <label>
                   MSI mode{" "}
-                  <select
+                  <Select
                     value={selectValue(msiEdit)}
                     onChange={(e) => onEdit("msiSupported", fromSelect(e.currentTarget.value))}
                   >
@@ -530,11 +532,11 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
                     <option value="none">Not set</option>
                     <option value="1">On (1)</option>
                     <option value="0">Off (0)</option>
-                  </select>
+                  </Select>
                 </label>{" "}
                 <label>
                   Message limit{" "}
-                  <select
+                  <Select
                     value={limitMode}
                     onChange={(e) => {
                       const mode = e.currentTarget.value;
@@ -553,10 +555,10 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
                     <option value="">Unchanged</option>
                     <option value="none">Not set</option>
                     <option value="set">Set value</option>
-                  </select>
+                  </Select>
                 </label>
                 {limitMode === "set" && (
-                  <input
+                  <TextField
                     type="text"
                     inputMode="numeric"
                     aria-label="Message limit value"
@@ -573,7 +575,7 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
                 )}{" "}
                 <label>
                   Priority{" "}
-                  <select
+                  <Select
                     value={selectValue(priorityEdit)}
                     onChange={(e) => onEdit("devicePriority", fromSelect(e.currentTarget.value))}
                   >
@@ -583,7 +585,7 @@ function DeviceRow({ device: d, open, onToggle, editable, edits, limitDraft, onE
                     <option value="1">1 Low</option>
                     <option value="2">2 Normal</option>
                     <option value="3">3 High</option>
-                  </select>
+                  </Select>
                 </label>
                 {limitInvalid && <p className="result bad">The message limit must be a whole number from 1 to 2048.</p>}
               </fieldset>

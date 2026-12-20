@@ -15,6 +15,7 @@ import Storage from "./pages/Storage";
 import Settings from "./pages/Settings";
 import Security from "./pages/Security";
 import { DisplayConfirmHost } from "./components/DisplayConfirm";
+import { Button, Notice } from "./components/ui";
 import TabBar from "./components/TabBar";
 import SubTabs from "./components/SubTabs";
 import { describeError } from "./lib/errors";
@@ -134,18 +135,16 @@ function App() {
       >
         <div className="content-inner">
           {storeHealth?.kind === "recovered" && !healthDismissed && (
-            <p role="alert" className="notice error">
+            <Notice tone="error" role="alert">
               The history database was damaged and has been reset. The old file was kept at {storeHealth.movedTo}. Undo for earlier changes isn't
               available.{" "}
-              <button type="button" className="button" onClick={() => setHealthDismissed(true)}>
-                Dismiss
-              </button>
-            </p>
+              <Button onClick={() => setHealthDismissed(true)}>Dismiss</Button>
+            </Notice>
           )}
           {storeHealth?.kind === "memoryOnly" && (
-            <p role="alert" className="notice error">
+            <Notice tone="error" role="alert">
               {storeHealth.reason} Undo history won't be saved this session.
-            </p>
+            </Notice>
           )}
           {/* Stays mounted so its data survives switching pages; polling runs only while it is the active page. */}
           {visited.has("dashboard") && (

@@ -54,8 +54,8 @@ export function pageLabel(p: Page, sub?: SubPage | StorageSub): string {
   return tab;
 }
 
-/** Sub-pages whose root fills the content height and scrolls inside itself; USB and Interrupts scroll as a whole. */
-const FILL_SUBS: ReadonlySet<SubPage> = new Set<SubPage>(["processes", "services", "startup", "drivers"]);
+/** Sub-pages whose root fills the content height and scrolls inside itself; USB scrolls as a whole. */
+const FILL_SUBS: ReadonlySet<SubPage> = new Set<SubPage>(["processes", "services", "startup", "drivers", "interrupts"]);
 
 /** Pages whose root fills the content height and scrolls inside itself. */
 export function isFillPage(p: Page, sub: SubPage): boolean {
