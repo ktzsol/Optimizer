@@ -108,6 +108,11 @@ function buildLoad(): SystemLoad {
   };
 }
 
+/** ~120 characters: must truncate in the table and show whole in the open row. */
+const LONG_PROCESS_NAME = "Contoso.Enterprise.Telemetry.Collector.BackgroundSynchronizationService.Host.Extended.Diagnostics.Worker.x64.exe";
+const LONG_PROCESS_PATH =
+  "C:\\Users\\player\\AppData\\Local\\Programs\\Contoso Enterprise Suite\\Telemetry Collector\\Background Synchronization\\Host\\Diagnostics\\helper_svc.exe";
+
 function buildProcesses(): ProcessInfo[] {
   const names = [
     "System", "svchost.exe", "explorer.exe", "dwm.exe", "msedge.exe", "chrome.exe", "Code.exe", "steam.exe", "steamwebhelper.exe",
@@ -119,6 +124,7 @@ function buildProcesses(): ProcessInfo[] {
     "ApplicationFrameHost.exe", "backgroundTaskHost.exe", "dllhost.exe", "WUDFHost.exe", "unsecapp.exe", "updater.exe",
     "helper_svc.exe", "gamebar.exe", "Widgets.exe", "PhoneExperienceHost.exe", "msiexec.exe", "SystemSettings.exe",
     "LockApp.exe", "CompPkgSrv.exe", "SgrmBroker.exe", "MicrosoftEdgeUpdate.exe", "jusched.exe",
+    LONG_PROCESS_NAME,
   ];
   const r = rng(23);
   return names.map((name, i): ProcessInfo => {
@@ -128,7 +134,7 @@ function buildProcesses(): ProcessInfo[] {
       parentPid: i === 0 ? null : 4,
       parentName: i === 0 ? null : "System",
       name,
-      exePath: name === "System" ? null : `C:\\Windows\\System32\\${name}`,
+      exePath: name === "System" ? null : name === "helper_svc.exe" ? LONG_PROCESS_PATH : `C:\\Windows\\System32\\${name}`,
       user: i % 3 === 0 ? "NT AUTHORITY\\SYSTEM" : "DESKTOP-OPT\\player",
       startTime: BASE_TIME - 3 * 86400 + i * 600,
       cpuPercent: Math.round(r() * 60) / 10,
@@ -369,6 +375,10 @@ const CLEANUPS: JournalEntry[] = [
 const STARTUP_CHANGES: JournalEntry[] = [
   journal("startup.disable", "run-spotify", "Disabled Spotify (was enabled)", 4, 11),
   journal("startup.disable", "run-teams", "Disabled Teams (was enabled)", 11, 12),
+  journal("startup.enable", "run-steam", "Enabled Steam (was disabled)", 13, 13),
+  journal("startup.disable", "task-updater", "Disabled Adobe Updater (was enabled)", 17, 14),
+  journal("startup.disable", "run-dropbox", "Disabled Dropbox (was enabled)", 25, 15),
+  journal("startup.enable", "run-discord", "Enabled Discord (was disabled)", 31, 16),
 ];
 const TWEAK_HISTORY: JournalEntry[] = [
   journal("tweaks.apply", "tweak.t00", "Applied Sample tweak 1", 1, 21),
@@ -758,8 +768,7 @@ const SETUP_OVERVIEW: SetupOverview = {
   activationCommand: "irm https://example.invalid/activate | iex",
 };
 
-const STARTUP_SCAN: StartupScan = {
-  entries: [
+const STARTUP_HAND: StartupEntry[] = [
     {
       id: "a1b2c3d4e5f60718",
       name: "Steam",
@@ -832,7 +841,95 @@ const STARTUP_SCAN: StartupScan = {
       dependents: [],
       fileMissing: false,
     },
-  ],
+];
+
+/** ~120 characters: must truncate in the table and show whole in the open row. */
+const LONG_STARTUP_NAME = "Contoso Enterprise Telemetry Collector Background Synchronization Service Launcher Extended Diagnostics Helper (all users)";
+
+const STARTUP_APPS = [
+  "Discord", "Spotify", "Teams", "Dropbox", "Adobe Updater", "Razer Synapse", "Logitech G HUB", "NVIDIA Broadcast", "Epic Games Launcher",
+  "Battle.net", "Zoom", "Slack", "Google Update", "Java Update Scheduler", "Cortana", "Skype", "iTunes Helper", "Lenovo Vantage", "Realtek Audio",
+  "Intel Graphics Command Center", "AMD Software", "Corsair iCUE", "SteelSeries GG", "OBS Studio", "TeamViewer", "Malwarebytes", "qBittorrent",
+  "Notion", "Evernote", "Figma Agent", "Wacom Tablet", "HP Smart", "Dell SupportAssist", "Acrobat Reader Sync",
+];
+
+function buildStartup(): StartupEntry[] {
+  const r = rng(41);
+  const sources = ["run", "run", "runOnce", "startupFolder", "scheduledTask", "service", "packagedApp", "policyRun", "activeSetup"] as const;
+  const extra = STARTUP_APPS.map((name, i): StartupEntry => {
+    const source = sources[i % sources.length];
+    const machine = source === "service" || source === "policyRun" || source === "activeSetup" || (source === "scheduledTask" && i % 2 === 0);
+    const exe = `C:\\Program Files\\${name}\\${name.split(" ")[0].toLowerCase()}.exe`;
+    const missing = i === 5;
+    const blocked = !ELEVATED && machine;
+    const risky = i === 9;
+    return {
+      id: `gen${String(i).padStart(13, "0")}`,
+      name,
+      source,
+      scope: machine ? "machine" : "user",
+      location: i === 3 ? "HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run" : "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+      command: `"${exe}" --background`,
+      exePath: exe,
+      targetPath: i === 7 ? "C:\\Scripts\\launch-broadcast.ps1" : null,
+      state: i % 4 === 1 ? "disabled" : "enabled",
+      canToggle: !blocked && i !== 12,
+      toggleBlockedReason: blocked ? "Needs administrator" : i === 12 ? "Windows keeps this entry on." : null,
+      signature: risky
+        ? { status: "unsigned", publisher: null, catalogSigned: false, microsoftRooted: false }
+        : { status: "signed", publisher: i % 5 === 0 ? "Contoso Software International Incorporated" : `${name.split(" ")[0]} Inc.`, catalogSigned: false, microsoftRooted: false },
+      score: risky ? 35 + Math.round(r() * 5) : Math.round(r() * 10),
+      risk: risky ? "medium" : "low",
+      reasons: risky ? [{ code: "unsigned", text: "The file is not signed.", weight: 35 }] : [],
+      isWindowsComponent: false,
+      isNew: i === 2 || i === 9,
+      changed: i === 6,
+      firstSeen: BASE_TIME - (10 + i * 5) * 86400,
+      note: null,
+      dependents: i === 5 ? ["Print Spooler"] : [],
+      fileMissing: missing,
+      managedBy: i === 4 ? "Disable Adobe background updater" : null,
+    };
+  });
+  const windows = ["SecurityHealth", "RtkAudUService", "WindowsDefender", "OneDriveSetup"].map(
+    (name, i): StartupEntry => ({
+      ...STARTUP_HAND[0],
+      id: `win${String(i).padStart(13, "0")}`,
+      name,
+      source: "run",
+      scope: "machine",
+      command: `C:\\Windows\\System32\\${name}.exe`,
+      exePath: `C:\\Windows\\System32\\${name}.exe`,
+      signature: { status: "signed", publisher: "Microsoft Windows", catalogSigned: true, microsoftRooted: true },
+      score: 0,
+      reasons: [],
+      isWindowsComponent: true,
+      canToggle: ELEVATED,
+      toggleBlockedReason: ELEVATED ? null : "Needs administrator",
+    }),
+  );
+  const long: StartupEntry = {
+    ...STARTUP_HAND[0],
+    id: "longname0000000000",
+    name: LONG_STARTUP_NAME,
+    source: "scheduledTask",
+    scope: "machine",
+    location: "\\Contoso\\Enterprise\\Telemetry\\Background Synchronization Service Launcher",
+    command: "C:\\ProgramData\\Contoso\\Enterprise Telemetry Collector\\Background Synchronization Service\\launcher.exe --silent --no-ui --diagnostics-extended",
+    exePath: "C:\\ProgramData\\Contoso\\Enterprise Telemetry Collector\\Background Synchronization Service\\launcher.exe",
+    score: 12,
+    canToggle: ELEVATED,
+    toggleBlockedReason: ELEVATED ? null : "Needs administrator",
+  };
+  // The backend order: most suspicious first (stable for equal scores).
+  return [...STARTUP_HAND, long, ...extra, ...windows]
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => b.e.score - a.e.score || a.i - b.i)
+    .map((x) => x.e);
+}
+
+const STARTUP_SCAN: StartupScan = {
+  entries: buildStartup(),
   scannedAt: BASE_TIME,
   isBaseline: false,
   removedSinceLast: 0,
@@ -1214,6 +1311,12 @@ function docScroll(): boolean {
   return d.scrollHeight > d.clientHeight + 1 || d.scrollWidth > d.clientWidth + 1;
 }
 
+/** Fill-layout pages scroll inside themselves: the page area (main.content) must not get a scroll bar of its own. */
+function contentScroll(): boolean {
+  const c = document.querySelector('main.content[data-layout="fill"]');
+  return !!c && c.scrollHeight > c.clientHeight + 1;
+}
+
 async function drive(): Promise<void> {
   const root = document.documentElement;
   root.dataset.shotsScheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -1226,6 +1329,7 @@ async function drive(): Promise<void> {
     await frame();
     root.dataset.hscroll = JSON.stringify(audit());
     root.dataset.docscroll = docScroll() ? "1" : "0";
+    root.dataset.contentScroll = contentScroll() ? "1" : "0";
     root.dataset.tabsMore = document.querySelector("[data-tabs-more]") ? "1" : "0";
   } catch (e) {
     root.dataset.shotsError = e instanceof Error ? e.message : String(e);

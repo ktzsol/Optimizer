@@ -2047,13 +2047,6 @@ td .button.small + .button.small,
   background: var(--low);
 }
 
-/* Startup bulk-select column: just wide enough for a checkbox. */
-th.sel,
-td.sel {
-  width: 1%;
-  padding-right: 0;
-}
-
 /* ---- Services page ---------------------------------------------------------------------------------------------- */
 
 /* The table's own scroll area (components.css .table-scroll). It is the size container for the column queries below;
@@ -2271,6 +2264,278 @@ td.sel {
 
   .drv-table th.drv-c-class,
   .drv-table td.drv-c-class {
+    padding-left: 0;
+    padding-right: 0;
+    visibility: hidden;
+  }
+}
+
+/* ---- Processes page --------------------------------------------------------------------------------------------- */
+
+/* The table's own scroll area (components.css .table-scroll); also the size container for the column queries below. */
+.proc-scroll {
+  container-type: inline-size;
+}
+
+.proc-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.proc-table th,
+.proc-table td {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
+/* Name takes the flexible width; Signature truncates; the numeric columns stay fixed. */
+.proc-table col.proc-c-risk {
+  width: 112px;
+}
+
+.proc-table col.proc-c-pid {
+  width: 72px;
+}
+
+.proc-table col.proc-c-cpu {
+  width: 76px;
+}
+
+.proc-table col.proc-c-mem {
+  width: 96px;
+}
+
+.proc-table col.proc-c-io {
+  width: 104px;
+}
+
+.proc-table col.proc-c-sig {
+  width: 20%;
+}
+
+/* The process name is a button: it truncates like any other cell. */
+.proc-table .row-toggle {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The open row's details wrap inside the table instead of being cut off. */
+.proc-table tr.detail td {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* Narrow windows drop Signature, then I/O. The column shrinks to nothing instead of being removed, so the open row's cell
+   (which spans every column) does not add phantom columns that eat the Name column's width. */
+@container (max-width: 760px) {
+  .proc-table col.proc-c-sig {
+    width: 0;
+  }
+
+  .proc-table th.proc-c-sig,
+  .proc-table td.proc-c-sig {
+    padding-left: 0;
+    padding-right: 0;
+    visibility: hidden;
+  }
+}
+
+@container (max-width: 520px) {
+  .proc-table col.proc-c-io {
+    width: 0;
+  }
+
+  .proc-table th.proc-c-io,
+  .proc-table td.proc-c-io {
+    padding-left: 0;
+    padding-right: 0;
+    visibility: hidden;
+  }
+}
+
+/* ---- Startup page ----------------------------------------------------------------------------------------------- */
+
+/* The table's own scroll area (components.css .table-scroll); also the size container for the column queries below. */
+.su-scroll {
+  container-type: inline-size;
+}
+
+.su-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.su-table th,
+.su-table td {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
+/* Name takes the flexible width; Source, Runs and Publisher truncate; the checkbox, Risk and State stay fixed. */
+.su-table col.su-c-sel {
+  width: 40px;
+}
+
+.su-table col.su-c-risk {
+  width: 112px;
+}
+
+.su-table col.su-c-source {
+  width: 156px;
+}
+
+.su-table col.su-c-state {
+  width: 84px;
+}
+
+.su-table col.su-c-runs {
+  width: 14%;
+}
+
+.su-table col.su-c-pub {
+  width: 17%;
+}
+
+/* Five filters share the toolbar: the search field keeps a usable width and wraps onto its own row before it shrinks. */
+.toolbar input.su-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+/* Just wide enough for a checkbox. */
+.su-table th.su-c-sel,
+.su-table td.su-c-sel {
+  padding-right: 0;
+}
+
+.su-cell-flex {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.su-name-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.su-cell-flex .chip {
+  flex: none;
+  margin-left: var(--sp-3);
+}
+
+.su-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row whose context menu is open. */
+.su-row.menu {
+  background: var(--selected);
+}
+
+/* The open row's details wrap inside the table instead of being cut off. */
+.su-table tr.detail td {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+/* The bulk bar sits between the filters and the table and only exists while rows are ticked. */
+.su-bulk {
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+}
+
+/* Journal: below the table, never inside its scroll area; an open list scrolls inside a short region of its own. */
+.su-changes {
+  margin-top: var(--sp-5);
+}
+
+.su-journal {
+  max-height: min(180px, 30vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* With the journal open the page area must still not scroll: the table gives up height first, then the journal shrinks. */
+.su-journal-open .su-scroll {
+  min-height: 96px;
+}
+
+.su-journal-open .su-changes {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.su-journal-open .su-changes > .btn,
+.su-journal-open .su-changes > button {
+  flex: none;
+  align-self: flex-start;
+}
+
+.su-journal-open .su-journal {
+  flex: 0 1 auto;
+  min-height: 72px;
+  max-height: min(180px, 30vh);
+}
+
+.su-journal .journal {
+  margin-top: var(--sp-3);
+}
+
+.su-journal li {
+  overflow-wrap: anywhere;
+}
+
+/* Narrow windows drop Publisher and Runs, then Source. Same pattern as Drivers: the column shrinks to nothing instead of
+   being removed, so the open row's cell (which spans every column) does not add phantom columns. */
+@container (max-width: 760px) {
+  .su-table col.su-c-runs,
+  .su-table col.su-c-pub {
+    width: 0;
+  }
+
+  .su-table th.su-c-runs,
+  .su-table td.su-c-runs,
+  .su-table th.su-c-pub,
+  .su-table td.su-c-pub {
+    padding-left: 0;
+    padding-right: 0;
+    visibility: hidden;
+  }
+}
+
+@container (max-width: 520px) {
+  .su-table col.su-c-source {
+    width: 0;
+  }
+
+  .su-table th.su-c-source,
+  .su-table td.su-c-source {
     padding-left: 0;
     padding-right: 0;
     visibility: hidden;

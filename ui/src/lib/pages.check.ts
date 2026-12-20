@@ -27,10 +27,10 @@ check(pageLabel("system", "drivers") === "System: Drivers", "system with a sub-p
 check(pageLabel("system", "usb") === "System: USB", "system with the USB sub-page");
 check(pageLabel("storage", "drivers") === "Storage", "a sub-page only counts inside the hub");
 
-// isFillPage truth table: only System with Services or Drivers.
+// isFillPage truth table: only System with Processes, Services, Startup or Drivers.
 for (const t of TABS) {
   for (const s of SUB_TABS) {
-    const expected = t.id === "system" && (s.id === "services" || s.id === "drivers");
+    const expected = t.id === "system" && (s.id === "processes" || s.id === "services" || s.id === "startup" || s.id === "drivers");
     check(isFillPage(t.id, s.id) === expected, `isFillPage(${t.id}, ${s.id}) must be ${expected}`);
   }
 }

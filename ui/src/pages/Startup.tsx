@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   commands,
   type JournalEntry,
@@ -7,6 +7,8 @@ import {
   type StartupScan,
   type StartupSource,
 } from "../bindings";
+import ContextMenu, { type MenuItem } from "../components/ContextMenu";
+import { Badge, Button, Checkbox, Chip, Notice, PageHeader, SearchField, Select, SelectMenu, SortHeader, TableScroll, Toolbar, useContextMenu } from "../components/ui";
 import { describeError } from "../lib/errors";
 import { JournalList } from "../components/JournalList";
 import { formatStart } from "../lib/format";
@@ -45,12 +47,17 @@ type SourceFilter = StartupSource | "all";
 type StateFilter = "all" | "enabled" | "disabled";
 type RowResult = { ok: boolean; text: string };
 
-const COLUMNS: { key: SortKey; label: string }[] = [
-  { key: "risk", label: "Risk" },
-  { key: "name", label: "Name" },
-  { key: "source", label: "Source" },
-  { key: "state", label: "State" },
+/** key null = not sortable. The column order is the table order. */
+const COLUMNS: { key: SortKey | null; label: string; cell: string }[] = [
+  { key: "risk", label: "Risk", cell: "su-c-risk" },
+  { key: "name", label: "Name", cell: "su-c-name" },
+  { key: "source", label: "Source", cell: "su-c-source" },
+  { key: "state", label: "State", cell: "su-c-state" },
+  { key: null, label: "Runs", cell: "su-c-runs" },
+  { key: "publisher", label: "Publisher", cell: "su-c-pub" },
 ];
+/** The select-all checkbox column comes first. */
+const COLUMN_COUNT = COLUMNS.length + 1;
 
 /** What actually runs: the script/DLL a host executes, else the launched file. */
 function runsLabel(e: StartupEntry): string {
@@ -87,6 +94,9 @@ export default function Startup() {
   const [changesError, setChangesError] = useState<string | null>(null);
   const [showChanges, setShowChanges] = useState(false);
   const beginScan = useLatestRequest();
+  const menu = useContextMenu<string>();
+  const { target: menuTarget, close: closeMenu } = menu;
+  const selectAllCell = useRef<HTMLTableCellElement>(null);
 
   const loadChanges = useCallback(() => {
     commands
@@ -280,6 +290,39 @@ export default function Startup() {
     if (selected.length === 0) setBulkConfirm(null);
   }, [selected.length]);
 
+  // The shared Checkbox has no ref prop: reach its input through the header cell.
+  useEffect(() => {
+    const input = selectAllCell.current?.querySelector("input");
+    if (input) input.indeterminate = selected.length > 0 && !allSelected;
+  }, [selected.length, allSelected]);
+
+  const menuRow = menuTarget ? visible.find((e) => e.id === menuTarget.value) : undefined;
+  // The row can vanish after a rescan or a filter change: close its menu with it.
+  useEffect(() => {
+    if (menuTarget && !menuRow) closeMenu();
+  }, [menuTarget, menuRow, closeMenu]);
+
+  /** The same actions the open row offers: the toggle (with its inline confirmation) and the file location. */
+  function menuItems(e: StartupEntry): MenuItem[] {
+    const items: MenuItem[] = [];
+    if (e.canToggle) {
+      items.push({
+        kind: "action",
+        label: busyId === e.id ? "Working..." : e.state === "enabled" ? "Disable" : "Enable",
+        disabled: working || loading,
+        onSelect: () => {
+          setRowResult(e.id, null);
+          setConfirming(e.id);
+          setExpanded(e.id);
+        },
+      });
+    }
+    if (!e.fileMissing && (e.targetPath ?? e.exePath)) {
+      items.push({ kind: "action", label: "Open file location", onSelect: () => reveal(e.id) });
+    }
+    return items;
+  }
+
   const sortBy = (key: SortKey) => {
     if (key === sortKey) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else {
@@ -295,142 +338,125 @@ export default function Startup() {
     : 0;
 
   return (
-    <section>
-      <div className="title-row">
-        <h1>Startup</h1>
-        <button type="button" className="button" onClick={() => void load()} disabled={loading || working}>
-          {loading ? "Scanning..." : "Rescan"}
-        </button>
-      </div>
-      <p className="muted">
+    <section className={`page page-fill startup${showChanges ? " su-journal-open" : ""}`}>
+      <PageHeader
+        title="Startup"
+        actions={
+          <Button onClick={() => void load()} disabled={loading || working}>
+            {loading ? "Scanning..." : "Rescan"}
+          </Button>
+        }
+      >
         {scan
           ? `${entries.length} entries, ${flagged} flagged, ${recent} new or changed in the last 7 days.`
           : "Scanning startup locations..."}{" "}
         Scores are heuristic hints, not malware verdicts.
-      </p>
+      </PageHeader>
 
       {scan?.isBaseline && (
-        <p className="notice info">
+        <Notice tone="info">
           First scan: this is now your baseline. Entries that appear or change after this will be
           flagged.
-        </p>
+        </Notice>
       )}
       {scan && !scan.elevated && (
-        <p className="notice">
+        <Notice>
           Not running as administrator: you can review everything, but machine-wide entries and
           scheduled tasks can&rsquo;t be changed.{" "}
-          <button type="button" className="button" disabled={adminBusy} onClick={restartAdmin}>
+          <Button size="small" disabled={adminBusy} onClick={restartAdmin}>
             {adminBusy ? "Waiting..." : "Restart as administrator"}
-          </button>
+          </Button>
           {adminError && (
             <span role="alert" className="result bad">
               {" "}
               {adminError}
             </span>
           )}
-        </p>
+        </Notice>
       )}
       {scan && scan.removedSinceLast > 0 && (
         <p className="muted">{scan.removedSinceLast} entries from the previous scan are gone.</p>
       )}
       {scan?.warnings.map((w) => (
-        <p key={w} className="notice">
-          {w}
-        </p>
+        <Notice key={w}>{w}</Notice>
       ))}
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
 
-      <div className="toolbar wrap">
-        <input
-          type="search"
+      <Toolbar>
+        <SearchField
+          className="su-search"
           placeholder="Filter by name, command or publisher"
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
           aria-label="Filter startup entries"
         />
-        <select
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.currentTarget.value as SourceFilter)}
-          aria-label="Source"
-        >
+        <Select aria-label="Source" value={sourceFilter} onChange={(e) => setSourceFilter(e.currentTarget.value as SourceFilter)}>
           <option value="all">All sources</option>
           {(Object.keys(SOURCE_LABELS) as StartupSource[]).map((s) => (
             <option key={s} value={s}>
               {SOURCE_LABELS[s]}
             </option>
           ))}
-        </select>
-        <select
-          value={stateFilter}
-          onChange={(e) => setStateFilter(e.currentTarget.value as StateFilter)}
+        </Select>
+        <SelectMenu
           aria-label="State"
-        >
-          <option value="all">Enabled and disabled</option>
-          <option value="enabled">Enabled only</option>
-          <option value="disabled">Disabled only</option>
-        </select>
-        <select
-          value={riskFilter}
-          onChange={(e) => setRiskFilter(e.currentTarget.value as RiskFilter)}
+          value={stateFilter}
+          onChange={setStateFilter}
+          options={[
+            { value: "all", label: "Enabled and disabled" },
+            { value: "enabled", label: "Enabled only" },
+            { value: "disabled", label: "Disabled only" },
+          ]}
+        />
+        <SelectMenu
           aria-label="Minimum risk"
-        >
-          <option value="all">All risk levels</option>
-          <option value="medium">Medium and above</option>
-          <option value="high">High only</option>
-        </select>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={hideWindows}
-            onChange={(e) => setHideWindows(e.currentTarget.checked)}
-          />
-          Hide Windows components{hidden > 0 ? ` (${hidden})` : ""}
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={recentOnly}
-            onChange={(e) => setRecentOnly(e.currentTarget.checked)}
-          />
-          New or changed only
-        </label>
-      </div>
+          value={riskFilter}
+          onChange={setRiskFilter}
+          options={[
+            { value: "all", label: "All risk levels" },
+            { value: "medium", label: "Medium and above" },
+            { value: "high", label: "High only" },
+          ]}
+        />
+        <Checkbox
+          label={`Hide Windows components${hidden > 0 ? ` (${hidden})` : ""}`}
+          checked={hideWindows}
+          onChange={(e) => setHideWindows(e.currentTarget.checked)}
+        />
+        <Checkbox label="New or changed only" checked={recentOnly} onChange={(e) => setRecentOnly(e.currentTarget.checked)} />
+      </Toolbar>
 
       {selected.length > 0 && (
-        <div className="actions" role="group" aria-label="Selected entries">
+        <Toolbar className="su-bulk" role="group" aria-label="Selected entries">
           <strong>{selected.length} selected</strong>
           {bulkConfirm === null ? (
             <>
-              <button type="button" className="button" disabled={working || loading} onClick={() => setBulkConfirm("disable")}>
+              <Button disabled={working || loading} onClick={() => setBulkConfirm("disable")}>
                 Disable selected
-              </button>
-              <button type="button" className="button" disabled={working || loading} onClick={() => setBulkConfirm("enable")}>
+              </Button>
+              <Button disabled={working || loading} onClick={() => setBulkConfirm("enable")}>
                 Enable selected
-              </button>
-              <button type="button" className="button" disabled={working} onClick={() => {
+              </Button>
+              <Button
+                disabled={working}
+                onClick={() => {
                   setBulkConfirm(null);
                   setSelection(new Set());
-                }}>
+                }}
+              >
                 Clear
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <button
-                type="button"
-                className="button primary"
-                disabled={working || loading}
-                onClick={() => runBulk(selected, bulkConfirm === "enable")}
-              >
+              <Button variant="primary" disabled={working || loading} onClick={() => runBulk(selected, bulkConfirm === "enable")}>
                 {bulkConfirm === "enable" ? "Enable" : "Disable"}
-              </button>
-              <button type="button" className="button" onClick={() => setBulkConfirm(null)}>
-                Cancel
-              </button>
+              </Button>
+              <Button onClick={() => setBulkConfirm(null)}>Cancel</Button>
               <span>
                 {bulkConfirm === "enable"
                   ? `Let ${selected.length} selected entries start with Windows again?`
@@ -438,7 +464,7 @@ export default function Startup() {
               </span>
             </>
           )}
-        </div>
+        </Toolbar>
       )}
       {(bulkBusy || bulkSummary) && (
         <p role="status" className="muted">
@@ -446,18 +472,21 @@ export default function Startup() {
         </p>
       )}
 
-      <div className="table-wrap">
-        <table>
+      <TableScroll className="su-scroll">
+        <table className="su-table">
+          <colgroup>
+            <col className="su-c-sel" />
+            {COLUMNS.map((c) => (
+              <col key={c.cell} className={c.cell} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
-              <th className="sel">
-                <input
-                  type="checkbox"
+              <th className="su-c-sel" ref={selectAllCell}>
+                <Checkbox
+                  label={null}
                   aria-label="Select all shown entries"
                   checked={allSelected}
-                  ref={(el) => {
-                    if (el) el.indeterminate = selected.length > 0 && !allSelected;
-                  }}
                   disabled={selectable.length === 0 || working}
                   onChange={() => {
                     setBulkConfirm(null);
@@ -465,23 +494,23 @@ export default function Startup() {
                   }}
                 />
               </th>
-              {COLUMNS.map((c) => (
-                <th
-                  key={c.key}
-                  aria-sort={sortKey === c.key ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-                >
-                  <button type="button" className="th-button" onClick={() => sortBy(c.key)}>
+              {COLUMNS.map((c) =>
+                c.key === null ? (
+                  <th key={c.cell} className={c.cell}>
                     {c.label}
-                    {sortKey === c.key ? (sortDir === "asc" ? " ▲" : " ▼") : ""}
-                  </button>
-                </th>
-              ))}
-              <th>Runs</th>
-              <th aria-sort={sortKey === "publisher" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}>
-                <button type="button" className="th-button" onClick={() => sortBy("publisher")}>
-                  Publisher{sortKey === "publisher" ? (sortDir === "asc" ? " ▲" : " ▼") : ""}
-                </button>
-              </th>
+                  </th>
+                ) : (
+                  <SortHeader
+                    key={c.cell}
+                    className={c.cell}
+                    label={c.label}
+                    sortKey={c.key}
+                    activeKey={sortKey}
+                    descending={sortDir === "desc"}
+                    onSort={sortBy}
+                  />
+                ),
+              )}
             </tr>
           </thead>
           <tbody>
@@ -491,16 +520,21 @@ export default function Startup() {
               const shownReasons = e.reasons.filter((r) => r.weight !== 0 || e.risk !== "low");
               const res = results[e.id];
               const revealPath = e.targetPath ?? e.exePath;
+              const hasActions = e.canToggle || (!e.fileMissing && !!revealPath);
+              const sourceText = `${SOURCE_LABELS[e.source]} · ${e.scope === "user" ? "you" : "all"}`;
+              const signature = signatureLabel(e.signature);
               return (
                 <Fragment key={e.id}>
                   <tr
-                    className={`row ${isOpen ? "open" : ""}`}
+                    data-startup-row={e.id}
+                    className={`row su-row${isOpen ? " open" : ""}${menuTarget?.value === e.id ? " menu" : ""}`}
                     onClick={toggle}
+                    {...(hasActions ? { tabIndex: 0, ...menu.bind(e.id) } : {})}
                   >
-                    <td className="sel" onClick={(ev) => ev.stopPropagation()}>
+                    <td className="su-c-sel" onClick={(ev) => ev.stopPropagation()}>
                       {e.canToggle && (
-                        <input
-                          type="checkbox"
+                        <Checkbox
+                          label={null}
                           aria-label={`Select ${e.name}`}
                           checked={selection.has(e.id)}
                           disabled={working}
@@ -517,49 +551,47 @@ export default function Startup() {
                         />
                       )}
                     </td>
-                    <td>
-                      <span className={`badge ${e.risk}`}>
+                    <td className="su-c-risk">
+                      <Badge tone={e.risk}>
                         {e.risk} {e.score}
-                      </span>
+                      </Badge>
                     </td>
-                    <td className="trunc" title={e.name}>
-                      <button
-                        type="button"
-                        className="row-toggle"
-                        aria-expanded={isOpen}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          toggle();
-                        }}
-                      >
-                        {e.name}
-                      </button>
-                      {e.isNew && <span className="chip new">new</span>}
-                      {e.changed && <span className="chip changed">changed</span>}
-                      {e.fileMissing && <span className="chip changed">missing file</span>}
-                      {isWow64(e) && <span className="chip">32-bit</span>}
-                      {e.managedBy && (
-                        <span className="chip" title={`Managed by the tweak “${e.managedBy}”`}>
-                          tweak
-                        </span>
-                      )}
+                    <td className="su-c-name" title={e.name}>
+                      <div className="su-cell-flex">
+                        <button
+                          type="button"
+                          className="row-toggle su-name-text"
+                          aria-expanded={isOpen}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            toggle();
+                          }}
+                        >
+                          {e.name}
+                        </button>
+                        {e.isNew && <Chip tone="new">new</Chip>}
+                        {e.changed && <Chip tone="changed">changed</Chip>}
+                        {e.fileMissing && <Chip tone="changed">missing file</Chip>}
+                        {isWow64(e) && <Chip>32-bit</Chip>}
+                        {e.managedBy && <Chip title={`Managed by the tweak “${e.managedBy}”`}>tweak</Chip>}
+                      </div>
                       {res && !res.ok && <div className="result bad row-error">{res.text}</div>}
                     </td>
-                    <td>
+                    <td className="su-c-source" title={sourceText}>
                       {SOURCE_LABELS[e.source]}
                       <span className="muted-inline"> · {e.scope === "user" ? "you" : "all"}</span>
                     </td>
-                    <td className="nw">{e.state === "enabled" ? "Enabled" : "Disabled"}</td>
-                    <td className="trunc" title={e.targetPath ?? e.exePath ?? e.command}>
+                    <td className="su-c-state">{e.state === "enabled" ? "Enabled" : "Disabled"}</td>
+                    <td className="su-c-runs" title={e.targetPath ?? e.exePath ?? e.command}>
                       {runsLabel(e)}
                     </td>
-                    <td className="trunc" title={signatureLabel(e.signature)}>
-                      {signatureLabel(e.signature)}
+                    <td className="su-c-pub" title={signature}>
+                      {signature}
                     </td>
                   </tr>
                   {isOpen && (
                     <tr className="detail">
-                      <td colSpan={7}>
+                      <td colSpan={COLUMN_COUNT}>
                         <dl>
                           <dt>Command</dt>
                           <dd>{e.command}</dd>
@@ -605,9 +637,7 @@ export default function Startup() {
                         </dl>
                         <div className="actions">
                           {e.canToggle && confirming !== e.id && (
-                            <button
-                              type="button"
-                              className="button"
+                            <Button
                               disabled={working || loading}
                               onClick={() => {
                                 setRowResult(e.id, null);
@@ -615,22 +645,15 @@ export default function Startup() {
                               }}
                             >
                               {busyId === e.id ? "Working..." : e.state === "enabled" ? "Disable" : "Enable"}
-                            </button>
+                            </Button>
                           )}
                           {e.canToggle && confirming === e.id && (
                             <>
                               {/* Buttons first so the confirm button lands exactly where Disable/Enable was. */}
-                              <button
-                                type="button"
-                                className="button primary"
-                                disabled={working || loading}
-                                onClick={() => toggleEntry(e)}
-                              >
+                              <Button variant="primary" disabled={working || loading} onClick={() => toggleEntry(e)}>
                                 {e.state === "enabled" ? "Disable" : "Enable"}
-                              </button>
-                              <button type="button" className="button" onClick={() => setConfirming(null)}>
-                                Cancel
-                              </button>
+                              </Button>
+                              <Button onClick={() => setConfirming(null)}>Cancel</Button>
                               <span>
                                 {e.state === "enabled"
                                   ? `Stop "${e.name}" starting with Windows? You can turn it back on here.`
@@ -647,9 +670,7 @@ export default function Startup() {
                         </div>
                         {!e.fileMissing && revealPath && (
                           <div className="actions">
-                            <button type="button" className="button" onClick={() => reveal(e.id)}>
-                              Open file location
-                            </button>
+                            <Button onClick={() => reveal(e.id)}>Open file location</Button>
                           </div>
                         )}
                         <ul className="reasons">
@@ -670,12 +691,10 @@ export default function Startup() {
           </tbody>
         </table>
         {scan && visible.length === 0 && <p className="muted pad">No entries match.</p>}
-      </div>
+      </TableScroll>
 
-      <div className="changes">
-        <button
-          type="button"
-          className="button"
+      <div className="su-changes">
+        <Button
           aria-expanded={showChanges}
           onClick={() => {
             if (!showChanges) loadChanges();
@@ -683,26 +702,23 @@ export default function Startup() {
           }}
         >
           {showChanges ? "Hide recent changes" : "Recent changes"}
-        </button>
+        </Button>
         {showChanges && (
-          <JournalList
-            entries={changes}
-            error={changesError}
-            emptyText="Nothing has been changed yet."
-            title={(c) => c.detail}
-            renderAction={(c) =>
-              undoable.has(c.id) ? (
-                <button
-                  type="button"
-                  className="button small"
-                  disabled={undoBusy !== null || working}
-                  onClick={() => undoChange(c.id)}
-                >
-                  {undoBusy === c.id ? "Undoing..." : "Undo"}
-                </button>
-              ) : null
-            }
-          />
+          <div className="su-journal">
+            <JournalList
+              entries={changes}
+              error={changesError}
+              emptyText="Nothing has been changed yet."
+              title={(c) => c.detail}
+              renderAction={(c) =>
+                undoable.has(c.id) ? (
+                  <Button size="small" disabled={undoBusy !== null || working} onClick={() => undoChange(c.id)}>
+                    {undoBusy === c.id ? "Undoing..." : "Undo"}
+                  </Button>
+                ) : null
+              }
+            />
+          </div>
         )}
         {showChanges && undoError && (
           <p role="alert" className="result bad">
@@ -710,6 +726,17 @@ export default function Startup() {
           </p>
         )}
       </div>
+
+      {menuTarget && menuRow && (
+        <ContextMenu
+          key={`${menuTarget.value}:${menuTarget.x}:${menuTarget.y}`}
+          x={menuTarget.x}
+          y={menuTarget.y}
+          items={menuItems(menuRow)}
+          onClose={closeMenu}
+          label={`${menuRow.name} actions`}
+        />
+      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { commands, type ProcessInfo, type Risk } from "../bindings";
+import { Badge, Notice, PageHeader, SearchField, SelectMenu, SortHeader, TableScroll, Toolbar } from "../components/ui";
 import { describeError } from "../lib/errors";
 import { signatureLabel } from "../lib/signature";
 import { usePoll } from "../lib/usePoll";
@@ -14,6 +15,16 @@ const POLL_MS = 2000;
 
 type SortKey = "score" | "name" | "pid" | "cpu" | "memory" | "io";
 type RiskFilter = "all" | "medium" | "high";
+
+const COLUMNS: { key: SortKey | null; label: string; cell: string; num?: boolean }[] = [
+  { key: "score", label: "Risk", cell: "proc-c-risk" },
+  { key: "name", label: "Name", cell: "proc-c-name" },
+  { key: "pid", label: "PID", cell: "proc-c-pid", num: true },
+  { key: "cpu", label: "CPU", cell: "proc-c-cpu", num: true },
+  { key: "memory", label: "Memory", cell: "proc-c-mem", num: true },
+  { key: "io", label: "I/O", cell: "proc-c-io", num: true },
+  { key: null, label: "Signature", cell: "proc-c-sig" },
+];
 
 const RISK_RANK: Record<Risk, number> = { low: 0, medium: 1, high: 2 };
 
@@ -74,68 +85,70 @@ export default function Processes({ elevated }: { elevated: boolean | null }) {
     }
   }
 
-  function header(key: SortKey, label: string, className?: string) {
-    const active = key === sortKey;
-    return (
-      <th className={className} aria-sort={active ? (descending ? "descending" : "ascending") : "none"}>
-        <button type="button" className="th-button" onClick={() => sortBy(key)}>
-          {label}
-          {active ? (descending ? " ▼" : " ▲") : ""}
-        </button>
-      </th>
-    );
-  }
-
   return (
-    <section>
-      <h1>Processes</h1>
-      <p className="muted">
+    <section className="page page-fill processes">
+      <PageHeader title="Processes">
         {processes === null ? "Loading…" : `${processes.length} running, ${flagged} flagged.`} Scores are heuristic hints (&ldquo;suspicious&rdquo;),
         not malware verdicts.
-      </p>
+      </PageHeader>
 
       {elevated === false && unreadable > 0 && (
-        <p className="notice">
+        <Notice>
           Not running as administrator: the path of {unreadable} processes can&rsquo;t be read, so they
           can&rsquo;t be fully checked.
-        </p>
+        </Notice>
       )}
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
 
-      <div className="toolbar">
-        <input
-          type="search"
+      <Toolbar>
+        <SearchField
           placeholder="Filter by name, path or PID"
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
           aria-label="Filter processes"
         />
-        <select
-          value={riskFilter}
-          onChange={(e) => setRiskFilter(e.currentTarget.value as RiskFilter)}
+        <SelectMenu
           aria-label="Minimum risk"
-        >
-          <option value="all">All risk levels</option>
-          <option value="medium">Medium and above</option>
-          <option value="high">High only</option>
-        </select>
-      </div>
+          value={riskFilter}
+          onChange={setRiskFilter}
+          options={[
+            { value: "all", label: "All risk levels" },
+            { value: "medium", label: "Medium and above" },
+            { value: "high", label: "High only" },
+          ]}
+        />
+      </Toolbar>
 
-      <div className="table-wrap">
-        <table>
+      <TableScroll className="proc-scroll">
+        <table className="proc-table">
+          <colgroup>
+            {COLUMNS.map((c) => (
+              <col key={c.cell} className={c.cell} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
-              {header("score", "Risk")}
-              {header("name", "Name")}
-              {header("pid", "PID", "num")}
-              {header("cpu", "CPU", "num")}
-              {header("memory", "Memory", "num")}
-              {header("io", "I/O", "num")}
-              <th>Signature</th>
+              {COLUMNS.map((c) =>
+                c.key === null ? (
+                  <th key={c.cell} className={c.cell}>
+                    {c.label}
+                  </th>
+                ) : (
+                  <SortHeader
+                    key={c.cell}
+                    className={`${c.cell}${c.num ? " num" : ""}`}
+                    label={c.label}
+                    sortKey={c.key}
+                    activeKey={sortKey}
+                    descending={descending}
+                    onSort={sortBy}
+                  />
+                ),
+              )}
             </tr>
           </thead>
           <tbody>
@@ -144,70 +157,70 @@ export default function Processes({ elevated }: { elevated: boolean | null }) {
               const isOpen = expanded === id;
               const toggle = () => setExpanded(isOpen ? null : id);
               const shownReasons = p.reasons.filter((r) => r.weight !== 0 || p.risk !== "low");
+              const signature = signatureLabel(p.signature);
               return (
-              <Fragment key={id}>
-                <tr
-                  className={`row ${isOpen ? "open" : ""}`}
-                  onClick={toggle}
-                >
-                  <td>
-                    <span className={`badge ${p.risk}`}>
-                      {p.risk} {p.score}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="row-toggle"
-                      aria-expanded={isOpen}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggle();
-                      }}
-                    >
-                      {p.name}
-                    </button>
-                  </td>
-                  <td className="num">{p.pid}</td>
-                  <td className="num">{formatPercent(p.cpuPercent)}</td>
-                  <td className="num">{formatBytes(p.memoryBytes)}</td>
-                  <td className="num">{formatRate(p.ioBytesPerSec)}</td>
-                  <td>{signatureLabel(p.signature)}</td>
-                </tr>
-                {isOpen && (
-                  <tr className="detail">
-                    <td colSpan={7}>
-                      <dl>
-                        <dt>Path</dt>
-                        <dd>{p.exePath ?? "unreadable (run as administrator)"}</dd>
-                        <dt>User</dt>
-                        <dd>{p.user ?? "-"}</dd>
-                        <dt>Parent</dt>
-                        <dd>{p.parentName ? `${p.parentName} (${p.parentPid})` : "not running"}</dd>
-                        <dt>Started</dt>
-                        <dd>{formatStart(p.startTime)}</dd>
-                        <dt>Avg CPU</dt>
-                        <dd>{formatPercent(p.cpuAvgPercent)}</dd>
-                      </dl>
-                      <ul className="reasons">
-                        {shownReasons.map((r, ri) => (
-                          <li key={`${ri}:${r.code}`}>
-                            <span className="weight">{r.weight > 0 ? `+${r.weight}` : r.weight}</span>{" "}
-                            {r.text}
-                          </li>
-                        ))}
-                        {shownReasons.length === 0 && <li>No signals.</li>}
-                      </ul>
+                <Fragment key={id}>
+                  <tr className={`row proc-row${isOpen ? " open" : ""}`} onClick={toggle}>
+                    <td className="proc-c-risk">
+                      <Badge tone={p.risk}>
+                        {p.risk} {p.score}
+                      </Badge>
+                    </td>
+                    <td className="proc-c-name" title={p.name}>
+                      <button
+                        type="button"
+                        className="row-toggle"
+                        aria-expanded={isOpen}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggle();
+                        }}
+                      >
+                        {p.name}
+                      </button>
+                    </td>
+                    <td className="proc-c-pid num">{p.pid}</td>
+                    <td className="proc-c-cpu num">{formatPercent(p.cpuPercent)}</td>
+                    <td className="proc-c-mem num">{formatBytes(p.memoryBytes)}</td>
+                    <td className="proc-c-io num">{formatRate(p.ioBytesPerSec)}</td>
+                    <td className="proc-c-sig" title={signature}>
+                      {signature}
                     </td>
                   </tr>
-                )}
-              </Fragment>
+                  {isOpen && (
+                    <tr className="detail">
+                      <td colSpan={COLUMNS.length}>
+                        <dl>
+                          <dt>Path</dt>
+                          <dd>{p.exePath ?? "unreadable (run as administrator)"}</dd>
+                          <dt>User</dt>
+                          <dd>{p.user ?? "-"}</dd>
+                          <dt>Parent</dt>
+                          <dd>{p.parentName ? `${p.parentName} (${p.parentPid})` : "not running"}</dd>
+                          <dt>Started</dt>
+                          <dd>{formatStart(p.startTime)}</dd>
+                          <dt>Avg CPU</dt>
+                          <dd>{formatPercent(p.cpuAvgPercent)}</dd>
+                        </dl>
+                        <ul className="reasons">
+                          {shownReasons.map((r, ri) => (
+                            <li key={`${ri}:${r.code}`}>
+                              <span className="weight">{r.weight > 0 ? `+${r.weight}` : r.weight}</span>{" "}
+                              {r.text}
+                            </li>
+                          ))}
+                          {shownReasons.length === 0 && <li>No signals.</li>}
+                        </ul>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>
         </table>
         {processes !== null && visible.length === 0 && <p className="muted pad">No processes match.</p>}
-      </div>
+      </TableScroll>
     </section>
   );
 }

@@ -40,8 +40,8 @@ export function pageLabel(p: Page, sub?: SubPage): string {
   return tab;
 }
 
-/** Sub-pages whose root fills the content height and scrolls inside itself (Processes and Startup join in the next step). */
-const FILL_SUBS: ReadonlySet<SubPage> = new Set<SubPage>(["services", "drivers"]);
+/** Sub-pages whose root fills the content height and scrolls inside itself; USB and Interrupts scroll as a whole. */
+const FILL_SUBS: ReadonlySet<SubPage> = new Set<SubPage>(["processes", "services", "startup", "drivers"]);
 
 /** Pages whose root fills the content height and scrolls inside itself. */
 export function isFillPage(p: Page, sub: SubPage): boolean {

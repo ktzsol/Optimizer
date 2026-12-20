@@ -54,8 +54,19 @@ export const SHOTS = [
   { name: "tabs", steps: "", width: 900, height: 560, scheme: "dark" },
   { name: "tabs-standard-user", steps: "", width: 900, height: 560, elevated: 0 },
   { name: "tabs", steps: "", width: 1400, height: 900, scheme: "dark" },
+  { name: "hub-processes", steps: "nav:processes", width: 1400, height: 900 },
   { name: "hub-processes", steps: "nav:processes", width: 900, height: 560 },
+  { name: "hub-processes", steps: "nav:processes", width: 900, height: 560, scheme: "dark" },
+  { name: "hub-processes-scrolled", steps: "nav:processes;scroll:auto:600", width: 900, height: 560 },
+  { name: "hub-processes-open", steps: "nav:processes;click:.proc-row .row-toggle", width: 900, height: 560 },
+  { name: "hub-startup", steps: "nav:startup", width: 1400, height: 900 },
   { name: "hub-startup", steps: "nav:startup", width: 900, height: 560 },
+  { name: "hub-startup", steps: "nav:startup", width: 900, height: 560, scheme: "dark" },
+  { name: "hub-startup-scrolled", steps: "nav:startup;scroll:auto:600", width: 900, height: 560 },
+  { name: "hub-startup-menu", steps: "nav:startup;context:[data-startup-row]", width: 1400, height: 900 },
+  { name: "hub-startup-selected", steps: 'nav:startup;click:input[aria-label="Select UpdaterHelper"];click:input[aria-label="Select Battle.net"]', width: 900, height: 560 },
+  { name: "hub-startup-journal", steps: "nav:startup;click:.su-changes button", width: 900, height: 560 },
+  { name: "hub-startup-standard-user", steps: "nav:startup", width: 900, height: 560, elevated: 0 },
   { name: "hub-usb", steps: "nav:usb", width: 900, height: 560 },
   { name: "hub-interrupts", steps: "nav:interrupts", width: 900, height: 560 },
   { name: "drivers", steps: "nav:drivers", width: 1400, height: 900 },
@@ -68,7 +79,9 @@ export const SHOTS = [
 
 export const AUDITS = [
   { page: "dashboard", widths: [1400, 1100, 900, 640], height: 720 },
+  { page: "processes", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "services", widths: [1400, 1100, 900, 640], height: 720 },
+  { page: "startup", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "settings", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "drivers", widths: [1400, 1100, 900, 640], height: 720 },
 ];
@@ -276,12 +289,12 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
     const data = JSON.parse(
       await evalStr(
-        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', d: document.documentElement.dataset.docscroll === '1', m: document.documentElement.dataset.tabsMore === '1', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
+        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', d: document.documentElement.dataset.docscroll === '1', c: document.documentElement.dataset.contentScroll === '1', m: document.documentElement.dataset.tabsMore === '1', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
       ),
     );
     let error = data.e;
     if (!error && scheme === "dark" && data.s !== "dark") error = "prefers-color-scheme: dark did not apply";
-    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, tabsMore: data.m, error, notes };
+    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, contentScroll: data.c, tabsMore: data.m, error, notes };
     if (wantPng) {
       const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
       out.png = Buffer.from(shot.data, "base64");
@@ -328,13 +341,14 @@ async function main() {
   const results = [];
   for (const e of todo) {
     const { width, height } = e.job;
-    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, tabsMore: false, error: null };
+    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, contentScroll: false, tabsMore: false, error: null };
     let status = "ok";
     try {
       const r = await runJob(e.job, e.png);
       rec.hscroll = r.hscroll;
       rec.docScroll = r.docScroll;
       rec.tabsMore = r.tabsMore;
+      rec.contentScroll = r.contentScroll;
       rec.error = r.error;
       if (e.png && !r.error) {
         const size = pngSize(r.png);
@@ -347,6 +361,7 @@ async function main() {
       }
       if (rec.error) status = "ERROR";
       else if (rec.hscroll.length > 0) status = "HSCROLL";
+      else if (height >= 560 && rec.contentScroll) status = "FILLSCROLL";
       else if (rec.docScroll) status = "DOCSCROLL";
       else if (width >= 900 && rec.tabsMore) status = "MORE";
       if (r.notes.length > 0 && status !== "ERROR") process.stdout.write(`  page exceptions: ${r.notes.slice(0, 2).join(" | ")}\n`);
@@ -355,13 +370,13 @@ async function main() {
       status = "ERROR";
     }
     results.push(rec);
-    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all nine tabs must fit from 900 px up)" : "";
+    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : status === "FILLSCROLL" ? "  the page area (main.content) scrolls on a fill-layout page" : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all nine tabs must fit from 900 px up)" : "";
     process.stdout.write(`${status.padEnd(7)} ${e.label}${extra}\n`);
   }
 
   writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(results, null, 2) + "\n");
   if (unmocked.size > 0) process.stdout.write(`unmocked commands seen: ${[...unmocked].join(", ")}\n`);
-  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || r.docScroll || (r.width >= 900 && r.tabsMore)).length;
+  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || (r.height >= 560 && r.contentScroll) || r.docScroll || (r.width >= 900 && r.tabsMore)).length;
   process.stdout.write(`${results.length - bad} of ${results.length} clean; audit written to ${path.relative(process.cwd(), path.join(outDir, "audit.json"))}\n`);
   return bad > 0 ? 1 : 0;
 }
