@@ -23,3 +23,8 @@ export function formatPercent(value: number | null): string {
 export function formatStart(unixSeconds: number): string {
   return unixSeconds > 0 ? new Date(unixSeconds * 1000).toLocaleString() : "-";
 }
+
+/** A whole number with the digit grouping of the user's locale. */
+export function count(n: number): string {
+  return n.toLocaleString();
+}

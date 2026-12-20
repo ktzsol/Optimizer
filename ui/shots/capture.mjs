@@ -19,8 +19,15 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
-//   steps: see mock.ts (nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
+//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
 // ---------------------------------------------------------------------------------------------
+
+// Storage and Cleanup flows, shared by shots and audits. The scan mock reports "running" once, then "done" 500 ms later.
+const SCAN = "click:.drive-card .button.primary";
+const tick = (...ids) => ids.map((id) => `click:[data-cleanup="${id}"] input`).join(";");
+const CLEANUP_ANALYZE = `nav:cleanup;${tick("browser", "thumbs")};click:.cleanup .actions .button.primary`;
+const CLEANUP_RUN = `nav:cleanup;${tick("temp", "browser", "wu")};click:.cleanup .actions .button.primary;click:.cleanup .actions .button:not(.primary);click:.dialog .button.primary`;
+const CLEANUP_DONE = `${CLEANUP_RUN};wait:2500`;
 
 export const SHOTS = [
   { name: "overview", steps: "nav:dashboard;wait:3500", width: 1400, height: 900, fast: 20 },
@@ -69,8 +76,27 @@ export const SHOTS = [
   { name: "overview-standard-user", steps: "nav:dashboard;wait:3500", width: 900, height: 560, elevated: 0, fast: 20 },
   { name: "overview-memory-standard-user", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 900, height: 560, elevated: 0, fast: 20 },
   { name: "overview-errors", steps: "nav:dashboard;wait:2600", width: 900, height: 560, fail: "system_specs,list_tweaks,recent_cleanups,recent_startup_changes,network_status" },
+  { name: "storage", steps: "nav:storage", width: 1400, height: 900 },
   { name: "storage", steps: "nav:storage", width: 900, height: 560 },
   { name: "storage-drive-menu", steps: "nav:storage;context:[data-drive-menu]", width: 1400, height: 900 },
+  { name: "storage-scanning", steps: `nav:storage;${SCAN}`, width: 900, height: 560 },
+  { name: "storage-scan", steps: `nav:storage;${SCAN};wait:1500`, width: 1400, height: 900 },
+  { name: "storage-scan", steps: `nav:storage;${SCAN};wait:1500`, width: 900, height: 560 },
+  { name: "storage-scan-scrolled", steps: `nav:storage;${SCAN};wait:1500;scroll:main.content:99999`, width: 1400, height: 900 },
+  { name: "storage-scan-scrolled", steps: `nav:storage;${SCAN};wait:1500;scroll:main.content:99999`, width: 900, height: 560 },
+  { name: "storage-scan-panels", steps: `nav:storage;${SCAN};wait:1500;show:.panels`, width: 900, height: 560 },
+  { name: "storage-row-menu", steps: `nav:storage;${SCAN};wait:1500;show:.sto-children;context:.sto-children tbody tr:nth-of-type(2)`, width: 900, height: 560 },
+  { name: "storage-recycle-confirm", steps: `nav:storage;${SCAN};wait:1500;show:.sto-children;click:.sto-children tbody tr:nth-of-type(2) .row-actions button:nth-of-type(2);show:.dialog`, width: 900, height: 560 },
+  { name: "cleanup", steps: "nav:cleanup", width: 1400, height: 900 },
+  { name: "cleanup", steps: "nav:cleanup", width: 900, height: 560 },
+  { name: "cleanup-analyzed", steps: CLEANUP_ANALYZE, width: 1400, height: 900 },
+  { name: "cleanup-analyzed", steps: CLEANUP_ANALYZE, width: 900, height: 560 },
+  { name: "cleanup-confirm", steps: `${CLEANUP_ANALYZE};click:.cleanup .actions .button:not(.primary);show:.dialog`, width: 1400, height: 900 },
+  { name: "cleanup-confirm", steps: `${CLEANUP_ANALYZE};click:.cleanup .actions .button:not(.primary);show:.dialog`, width: 900, height: 560 },
+  { name: "cleanup-running", steps: CLEANUP_RUN, width: 900, height: 560 },
+  { name: "cleanup-done", steps: CLEANUP_DONE, width: 1400, height: 900 },
+  { name: "cleanup-done", steps: CLEANUP_DONE, width: 900, height: 560 },
+  { name: "cleanup-standard-user", steps: "nav:cleanup", width: 900, height: 560, elevated: 0 },
   { name: "services", steps: "nav:services", width: 1400, height: 900 },
   { name: "services", steps: "nav:services", width: 900, height: 560 },
   { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 1400, height: 900 },
@@ -134,6 +160,15 @@ export const AUDITS = [
   { page: "startup", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "settings", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "drivers", widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-storage", steps: "nav:storage", widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-storage-scan", steps: `nav:storage;${SCAN};wait:1500`, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-cleanup", steps: "nav:cleanup", widths: [1400, 1100, 900, 640], height: 720 },
+  {
+    name: "audit-cleanup-analyzed",
+    steps: `nav:cleanup;${tick("temp", "browser", "thumbs", "wu")};click:.cleanup .actions .button.primary`,
+    widths: [1400, 1100, 900, 640],
+    height: 720,
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -420,7 +455,7 @@ async function main() {
       status = "ERROR";
     }
     results.push(rec);
-    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : status === "FILLSCROLL" ? "  the page area (main.content) scrolls on a fill-layout page" : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all nine tabs must fit from 900 px up)" : "";
+    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : status === "FILLSCROLL" ? "  the page area (main.content) scrolls on a fill-layout page" : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all eight tabs must fit from 900 px up)" : "";
     process.stdout.write(`${status.padEnd(7)} ${e.label}${extra}\n`);
   }
 

@@ -18,7 +18,17 @@ import { DisplayConfirmHost } from "./components/DisplayConfirm";
 import TabBar from "./components/TabBar";
 import SubTabs from "./components/SubTabs";
 import { describeError } from "./lib/errors";
-import { DEFAULT_SUB, isFillPage, pageLabel, type Page, type SubPage } from "./lib/pages";
+import {
+  DEFAULT_STORAGE_SUB,
+  DEFAULT_SUB,
+  STORAGE_SUB_TABS,
+  SUB_TABS,
+  isFillPage,
+  pageLabel,
+  type Page,
+  type StorageSub,
+  type SubPage,
+} from "./lib/pages";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
@@ -32,6 +42,8 @@ function App() {
   const [page, setPage] = useState<Page>("dashboard");
   // The System hub's sub-page: kept (in memory only) while another page is open.
   const [sub, setSub] = useState<SubPage>(DEFAULT_SUB);
+  // Same for the Storage tab's sub-page.
+  const [storageSub, setStorageSub] = useState<StorageSub>(DEFAULT_STORAGE_SUB);
   const [presetsRequest, setPresetsRequest] = useState<number | null>(null);
   const [tweaksBusy, setTweaksBusy] = useState(false);
   const [storeHealth, setStoreHealth] = useState<StoreHealth | null>(null);
@@ -72,10 +84,10 @@ function App() {
   }
 
   // Runs before paint so Overview never flashes at the top. Pages other than Overview open scrolled to the top. When the change did
-  // not come from the tab bar or the System sub-strip (e.g. a button inside a page), focus moves to the page area so keyboard users
+  // not come from the tab bar or a sub-strip (e.g. a button inside a page), focus moves to the page area so keyboard users
   // start there.
   useLayoutEffect(() => {
-    const view = page === "system" ? `system:${sub}` : page;
+    const view = page === "system" ? `system:${sub}` : page === "storage" ? `storage:${storageSub}` : page;
     if (prevView.current === view) return;
     prevView.current = view;
     const content = contentRef.current;
@@ -83,7 +95,7 @@ function App() {
     content.scrollTop = page === "dashboard" ? homeScroll.current : 0;
     const active = document.activeElement;
     if (!(active instanceof Element && active.closest(".tabbar, .subtabs"))) content.focus({ preventScroll: true });
-  }, [page, sub]);
+  }, [page, sub, storageSub]);
 
   useEffect(() => {
     commands
@@ -111,12 +123,13 @@ function App() {
   return (
     <div className="shell">
       <TabBar page={page} onSelect={navigate} mode={elevated === null ? "" : elevated ? "Administrator" : "Standard user"} />
-      {page === "system" && <SubTabs sub={sub} onSelect={selectSub} />}
+      {page === "system" && <SubTabs tabs={SUB_TABS} selected={sub} onSelect={selectSub} label="System pages" />}
+      {page === "storage" && <SubTabs tabs={STORAGE_SUB_TABS} selected={storageSub} onSelect={setStorageSub} label="Storage pages" />}
       <main
         className="content"
         ref={contentRef}
         tabIndex={-1}
-        aria-label={pageLabel(page, sub)}
+        aria-label={pageLabel(page, page === "storage" ? storageSub : sub)}
         data-layout={isFillPage(page, sub) ? "fill" : "scroll"}
       >
         <div className="content-inner">
@@ -173,11 +186,11 @@ function App() {
               <Interrupts />
             </div>
           )}
-          {/* Stays mounted so a running scan and its results survive switching pages. */}
-          <div hidden={page !== "storage"}>
-            <Storage active={page === "storage"} />
+          {/* Both Storage pages stay mounted so a running scan or cleanup and its results survive switching pages and sub-pages. */}
+          <div hidden={!(page === "storage" && storageSub === "drives")}>
+            <Storage active={page === "storage" && storageSub === "drives"} />
           </div>
-          <div hidden={page !== "cleanup"}>
+          <div hidden={!(page === "storage" && storageSub === "cleanup")}>
             <Cleanup />
           </div>
           {page === "settings" && (

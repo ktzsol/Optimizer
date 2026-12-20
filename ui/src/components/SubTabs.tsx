@@ -1,10 +1,16 @@
 import type { JSX, KeyboardEvent } from "react";
-import { SUB_TABS, type SubPage } from "../lib/pages";
+import type { SubTabItem } from "../lib/pages";
 
-type Props = { sub: SubPage; onSelect: (s: SubPage) => void };
+type Props<T extends string> = {
+  tabs: SubTabItem<T>[];
+  selected: T;
+  onSelect: (id: T) => void;
+  /** The aria-label of the tablist. */
+  label: string;
+};
 
-/** The second tab strip of the System hub, directly under the tab bar. */
-export default function SubTabs({ sub, onSelect }: Props): JSX.Element {
+/** The second tab strip of a hub (System, Storage), directly under the tab bar. */
+export default function SubTabs<T extends string>({ tabs, selected, onSelect, label }: Props<T>): JSX.Element {
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
     if (!keys.includes(e.key)) return;
@@ -18,16 +24,16 @@ export default function SubTabs({ sub, onSelect }: Props): JSX.Element {
 
   return (
     <nav className="subtabs">
-      <div role="tablist" aria-label="System pages" onKeyDown={onKeyDown}>
-        {SUB_TABS.map((t) => (
+      <div role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+        {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             role="tab"
             id={"subtab-" + t.id}
             className="subtab"
-            aria-selected={t.id === sub}
-            tabIndex={t.id === sub ? 0 : -1}
+            aria-selected={t.id === selected}
+            tabIndex={t.id === selected ? 0 : -1}
             data-subpage={t.id}
             data-label={t.label}
             title={t.description}

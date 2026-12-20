@@ -11,13 +11,16 @@
 //              as for elevated=0 (which implies notElevated when sensors is not given)
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
-// Steps: nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
+// Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
 // and, on a failed step, data-shots-error.
 
 import type {
   AppSettings,
   CleanupCategoryInfo,
+  CleanupCategoryResult,
+  CleanupPlan,
+  CleanupPreviewItem,
   CleanupProgress,
   CpuDetails,
   CpuTopology,
@@ -32,12 +35,17 @@ import type {
   InterruptInventory,
   JournalEntry,
   McpActivityEntry,
+  LargeFile,
   McpStatus,
   MemoryDetails,
   NetAdapter,
+  NodeChildren,
   NetworkStatus,
   PingResponse,
   ProcessInfo,
+  RecycleOutcome,
+  ScanProgress,
+  ScanSummary,
   SecurityGuideEntry,
   SecurityStatus,
   SensorAccess,
@@ -51,10 +59,11 @@ import type {
   SystemLoad,
   SystemSpecs,
   TweakInfo,
+  TreeNode,
   TweakList,
   UsbTopology,
 } from "../src/bindings";
-import { SUB_TABS, TABS } from "../src/lib/pages";
+import { STORAGE_SUB_TABS, SUB_TABS, TABS } from "../src/lib/pages";
 
 // ---------------------------------------------------------------------------------------------
 // Options from the URL
@@ -736,6 +745,239 @@ const CLEANUP_IDLE: CleanupProgress = {
   state: "idle", planId: null, current: null, filesDeleted: 0, bytesFreed: 0, results: [], error: null,
 };
 
+// --- Cleanup and Storage scans -------------------------------------------------------------
+
+const MB = 1024 ** 2;
+
+/** What a dry run finds per category: one with a warning and young files, one that is blocked. */
+const CLEANUP_PREVIEW: Record<string, Omit<CleanupPreviewItem, "id">> = {
+  temp: { files: 1243, bytes: 2.1 * GB, youngBytes: 0, blockedReason: null, warning: null },
+  browser: {
+    files: 4120,
+    bytes: 880 * MB,
+    youngBytes: 120 * MB,
+    blockedReason: null,
+    warning: "Some cache files are held open by a running browser.",
+  },
+  thumbs: {
+    files: 0,
+    bytes: 0,
+    youngBytes: 0,
+    blockedReason: "Explorer is using the thumbnail cache right now. Close File Explorer windows and analyze again.",
+    warning: null,
+  },
+  wu: { files: 310, bytes: 3.4 * GB, youngBytes: 0, blockedReason: null, warning: null },
+  logs: { files: 2210, bytes: 410 * MB, youngBytes: 36 * MB, blockedReason: null, warning: null },
+  dumps: { files: 4, bytes: 1.9 * GB, youngBytes: 0, blockedReason: null, warning: null },
+  delivery: { files: 87, bytes: 1.2 * GB, youngBytes: 0, blockedReason: null, warning: null },
+};
+
+let cleanupPlanIds: string[] = [];
+/** Polls of `cleanup_status` since `run_cleanup`; -1 = no run. */
+let cleanupPolls = -1;
+let cleanupStopped = false;
+
+function cleanupResult(id: string): CleanupCategoryResult {
+  const p = CLEANUP_PREVIEW[id];
+  return {
+    id,
+    filesDeleted: Math.round(p.files * (id === "browser" ? 0.9 : 1)),
+    bytesFreed: Math.round(p.bytes),
+    skippedInUse: id === "browser" ? 38 : 0,
+    skippedDenied: id === "browser" ? 3 : 0,
+    skippedYoung: id === "browser" ? 12 : id === "logs" ? 8 : 0,
+    skippedSpecial: id === "wu" ? 4 : 0,
+    skippedOther: 0,
+    stopped: id === "delivery" ? "Windows Update is busy; run it again later." : null,
+  };
+}
+
+function analyzeCleanup(ids: string[]): CleanupPlan {
+  cleanupPlanIds = ids.filter((id) => CLEANUP_PREVIEW[id] !== undefined);
+  const items: CleanupPreviewItem[] = cleanupPlanIds.map((id) => ({ id, ...CLEANUP_PREVIEW[id] }));
+  const runnable = items.filter((i) => i.blockedReason === null);
+  return {
+    planId: "plan-mock",
+    items,
+    totalBytes: runnable.reduce((n, i) => n + i.bytes, 0),
+    totalFiles: runnable.reduce((n, i) => n + i.files, 0),
+    expiresAt: BASE_TIME + 600,
+  };
+}
+
+function cleanupStatus(): CleanupProgress {
+  if (cleanupPolls < 0) return CLEANUP_IDLE;
+  const run = cleanupPlanIds.filter((id) => CLEANUP_PREVIEW[id].blockedReason === null);
+  const polls = ++cleanupPolls;
+  const sum = (ids: string[]) => ({
+    filesDeleted: ids.reduce((n, id) => n + cleanupResult(id).filesDeleted, 0),
+    bytesFreed: ids.reduce((n, id) => n + cleanupResult(id).bytesFreed, 0),
+  });
+  if (cleanupStopped || polls > 2) {
+    const done = cleanupStopped ? run.slice(0, 1) : run;
+    return {
+      state: cleanupStopped ? "cancelled" : "done",
+      planId: "plan-mock",
+      current: null,
+      ...sum(done),
+      results: done.map(cleanupResult),
+      error: null,
+    };
+  }
+  const finished = run.slice(0, polls - 1);
+  return {
+    state: "running",
+    planId: "plan-mock",
+    current: run[Math.min(polls - 1, run.length - 1)] ?? null,
+    filesDeleted: sum(finished).filesDeleted + polls * 120,
+    bytesFreed: sum(finished).bytesFreed + polls * 90 * MB,
+    results: finished.map(cleanupResult),
+    error: null,
+  };
+}
+
+/** Node ids the Recycle Bin took, and indices of largest files it took (the scan tree keeps its sizes, as the app does). */
+const SCAN_REMOVED_NODES = new Set<number>();
+const SCAN_REMOVED_FILES = new Set<number>();
+const SCAN_DRIVE = new Map<number, string>();
+const SCAN_POLLS = new Map<number, number>();
+let scanSeq = 0;
+
+function treeNode(id: number, name: string, kind: TreeNode["kind"], gb: number, files: number, hasChildren = false): TreeNode {
+  return { id, name, kind, size: Math.round(gb * GB), files, hasChildren, removed: SCAN_REMOVED_NODES.has(id) };
+}
+
+const LONG_FOLDER = "Nightly_Build_Artifacts_And_Intermediate_Output_Do_Not_Delete_2026-11-Archive_Of_Everything_Compiled_By_The_Job";
+
+const ROOT_CHILDREN = (): TreeNode[] => [
+  treeNode(1, "Users", "directory", 142, 412_000, true),
+  treeNode(2, "Program Files", "directory", 64, 98_000, true),
+  treeNode(3, "Program Files (x86)", "directory", 41, 71_000, true),
+  treeNode(4, "Windows", "directory", 31, 210_000, true),
+  treeNode(5, "ProgramData", "directory", 22.4, 33_000, true),
+  treeNode(6, "pagefile.sys", "file", 16, 1),
+  treeNode(7, LONG_FOLDER, "directory", 9.2, 5_200, true),
+  treeNode(8, "hiberfil.sys", "file", 12.6, 1),
+  treeNode(9, "$Recycle.Bin", "directory", 1.1, 320, true),
+  treeNode(10, "OneDrive", "cloudFolder", 0.2, 0),
+  treeNode(11, "Documents and Settings", "link", 0, 0),
+  treeNode(12, "System Volume Information", "unreadable", 0, 0),
+  treeNode(900, "Files in this folder", "filesLump", 3.4, 188),
+];
+
+const USERS_CHILDREN = (): TreeNode[] => [
+  treeNode(21, "Alex", "directory", 118, 380_000, true),
+  treeNode(22, "Public", "directory", 3.2, 1_800, true),
+  treeNode(23, "Default", "directory", 0.4, 90),
+  treeNode(24, "All Users", "link", 0, 0),
+];
+
+function buildChildren(scanId: number, nodeId: number): NodeChildren {
+  const drive = SCAN_DRIVE.get(scanId) ?? "C:";
+  const root = treeNode(0, drive, "directory", 570, 1_284_317, true);
+  if (nodeId === 0) {
+    const children = ROOT_CHILDREN();
+    return { node: root, path: `${drive}\\`, breadcrumb: [root], children, hiddenCount: 214, hiddenBytes: Math.round(6.1 * GB) };
+  }
+  const users = ROOT_CHILDREN().find((c) => c.id === 1)!;
+  if (nodeId === 21) {
+    const alex = USERS_CHILDREN()[0];
+    const children = [
+      treeNode(31, "Games", "directory", 61, 90_000, true),
+      treeNode(32, "Videos", "directory", 27.4, 1_100, true),
+      treeNode(33, "AppData", "directory", 18.2, 240_000, true),
+      treeNode(34, "Documents", "directory", 7.9, 14_000, true),
+      treeNode(901, "Files in this folder", "filesLump", 0.3, 40),
+    ];
+    return { node: alex, path: `${drive}\\Users\\Alex`, breadcrumb: [root, users, alex], children, hiddenCount: 0, hiddenBytes: 0 };
+  }
+  return { node: users, path: `${drive}\\Users`, breadcrumb: [root, users], children: USERS_CHILDREN(), hiddenCount: 0, hiddenBytes: 0 };
+}
+
+function buildSummary(scanId: number): ScanSummary {
+  const drive = SCAN_DRIVE.get(scanId) ?? "C:";
+  const big: [string, string, number][] = [
+    ["pagefile.sys", `${drive}\\`, 16],
+    ["hiberfil.sys", `${drive}\\`, 12.6],
+    ["Windows 11 25H2 Enterprise (x64) en-us Build 26300.5000 Dev Channel 2026-10-12.iso", `${drive}\\Users\\Alex\\Downloads\\Installers\\Windows`, 7.4],
+    ["Game_Install_Data_Archive_Part_01_Of_14_Compressed_Content_Pack_2026.bin", `${drive}\\Users\\Alex\\Games\\Example Studio\\Big Open World Game Collector's Edition\\Content`, 6.8],
+    ["ubuntu-lab-disk.vhdx", `${drive}\\Users\\Alex\\Documents\\Virtual Machines\\Ubuntu Lab`, 5.9],
+    ["Recorded Session 2026-09-30 21-14-07 Raw Capture.mkv", `${drive}\\Users\\Alex\\Videos\\Captures`, 4.7],
+    ["SwapFile.sys", `${drive}\\`, 4.2],
+    ["Microsoft.WindowsStore_22610.1401.4.0_x64__8wekyb3d8bbwe.msixbundle", `${drive}\\ProgramData\\Microsoft\\Windows\\AppRepository\\Packages`, 3.8],
+    ["MEMORY.DMP", `${drive}\\Windows`, 3.1],
+    ["install.wim", `${drive}\\$WINDOWS.~BT\\Sources`, 2.9],
+    ["shader_cache_v14.db", `${drive}\\Users\\Alex\\AppData\\Local\\Example Studio\\Big Open World Game\\Saved\\ShaderCache`, 2.4],
+    ["Thumbs and previews export final (copy) (2).zip", `${drive}\\Users\\Alex\\Documents`, 2.1],
+    ["backup-2026-08.tar", `${drive}\\Users\\Alex\\Documents\\Backups`, 1.9],
+    ["CBS.log", `${drive}\\Windows\\Logs\\CBS`, 1.6],
+    ["pagefile-old.sys.bak", `${drive}\\Windows\\Temp`, 1.4],
+    ["extra-file-beyond-the-shown-fifteen.bin", `${drive}\\Temp`, 1.2],
+  ];
+  const largestFiles: LargeFile[] = big.map(([name, folder, gb], i) => ({
+    name,
+    folder,
+    size: Math.round(gb * GB),
+    modified: BASE_TIME - (i * 17 + 3) * 86400,
+    removed: SCAN_REMOVED_FILES.has(i),
+  }));
+  const ext: [string, number, number][] = [
+    ["vhdx", 118, 3],
+    ["sys", 33, 6],
+    ["iso", 28, 4],
+    ["bin", 24, 9_800],
+    ["", 12.4, 41_000],
+    ["dll", 19.6, 212_000],
+    ["mkv", 17.2, 90],
+    ["exe", 9.9, 31_000],
+    ["pak", 8.1, 410],
+    ["log", 2.2, 18_000],
+  ];
+  return {
+    scanId,
+    driveId: drive,
+    finishedAt: BASE_TIME,
+    totalBytes: Math.round(570 * GB),
+    totalFiles: 1_284_317,
+    totalDirs: 189_022,
+    cloudOnlyBytes: Math.round(12 * GB),
+    driveUsed: Math.round(578 * GB),
+    skippedCount: 37,
+    skippedPaths: [
+      `${drive}\\System Volume Information`,
+      `${drive}\\Windows\\CSC`,
+      `${drive}\\ProgramData\\Microsoft\\Windows\\Containers\\BaseImages`,
+      `${drive}\\Users\\Default\\AppData\\Local\\Microsoft\\Windows`,
+      `${drive}\\$Recycle.Bin\\S-1-5-18`,
+      `${drive}\\Config.Msi`,
+    ],
+    largestFiles,
+    extensions: ext.map(([e, gb, files]) => ({ ext: e, bytes: Math.round(gb * GB), files })),
+    truncated: false,
+  };
+}
+
+function scanStatus(scanId: number): ScanProgress {
+  const calls = SCAN_POLLS.get(scanId) ?? 0;
+  SCAN_POLLS.set(scanId, calls + 1);
+  const driveId = SCAN_DRIVE.get(scanId) ?? "C:";
+  if (calls === 0) {
+    return {
+      scanId,
+      driveId,
+      state: "running",
+      files: 184_203,
+      dirs: 22_416,
+      bytes: Math.round(142 * GB),
+      currentDir: `${driveId}\\Users\\Alex\\AppData\\Local\\Packages\\Microsoft.WindowsStore_8wekyb3d8bbwe\\LocalState\\Cache\\Very Long Folder Name`,
+      skipped: 12,
+      elapsedMs: 3400,
+      error: null,
+    };
+  }
+  return { scanId, driveId, state: "done", files: 1_284_317, dirs: 189_022, bytes: Math.round(570 * GB), currentDir: "", skipped: 37, elapsedMs: 41_800, error: null };
+}
+
 const SETTINGS: AppSettings = { allowedHosts: ["nvidia.com", "api.nvidia.com"] };
 const STORE_HEALTH: StoreHealth = { kind: "ok" };
 const PING: PingResponse = { message: "pong", appVersion: "0.8.3", isElevated: ELEVATED };
@@ -1364,7 +1606,33 @@ const HANDLERS: Record<string, Handler> = {
   defrag_status: () => DEFRAG_IDLE,
   network_status: () => buildNetwork(networkCalls++),
   list_cleanup_categories: () => CLEANUP_CATEGORIES,
-  cleanup_status: () => CLEANUP_IDLE,
+  cleanup_status: () => cleanupStatus(),
+  analyze_cleanup: (a) => analyzeCleanup((a?.categoryIds as string[] | undefined) ?? []),
+  run_cleanup: () => {
+    cleanupPolls = 0;
+    cleanupStopped = false;
+    return null;
+  },
+  cancel_cleanup: () => {
+    cleanupStopped = true;
+    return null;
+  },
+  start_scan: (a) => {
+    const id = ++scanSeq;
+    SCAN_DRIVE.set(id, String(a?.driveId ?? "C:"));
+    return id;
+  },
+  scan_status: (a) => scanStatus(Number(a?.scanId)),
+  cancel_scan: () => null,
+  scan_children: (a) => buildChildren(Number(a?.scanId), Number(a?.nodeId ?? 0)),
+  scan_summary: (a) => buildSummary(Number(a?.scanId)),
+  reveal_in_explorer: () => null,
+  recycle_scan_item: (a): RecycleOutcome => {
+    const t = a?.target as { kind: string; id?: number; index?: number };
+    if (t.kind === "node" && t.id !== undefined) SCAN_REMOVED_NODES.add(t.id);
+    if (t.kind === "largeFile" && t.index !== undefined) SCAN_REMOVED_FILES.add(t.index);
+    return { path: "C:\\Users\\Alex\\Videos", bytes: 27 * GB, recycled: true };
+  },
   hardware_inventory: () => INVENTORY,
   open_windows_update: () => null,
   legal_doc: () => LEGAL_TEXT,
@@ -1512,10 +1780,11 @@ async function navTab(id: string): Promise<void> {
   item.click();
 }
 
-/** A top-level page id, or a System sub-page id (opens the System tab first, then the sub-page). */
+/** A top-level page id, a System sub-page id or a Storage sub-page id (opens the hub's tab first, then the sub-page). */
 async function navTo(id: string): Promise<void> {
-  if (SUB_TABS.some((s) => s.id === id)) {
-    await navTab("system");
+  const hub = SUB_TABS.some((s) => s.id === id) ? "system" : STORAGE_SUB_TABS.some((s) => s.id === id) ? "storage" : null;
+  if (hub !== null) {
+    await navTab(hub);
     await afterAction();
     const sub = document.querySelector<HTMLElement>(`[data-subpage="${id}"]`);
     if (!sub) throw new Error(`nav:${id}: no [data-subpage="${id}"] button found`);

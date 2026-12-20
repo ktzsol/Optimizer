@@ -435,23 +435,30 @@ dd {
   font-weight: 600;
 }
 
-/* Storage */
+/* Storage: the Drives and Cleanup pages. */
 .drives {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.drive-card {
-  padding: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: var(--sp-5);
+  margin-bottom: var(--sp-6);
 }
 
 .drive-card.active {
   border-color: var(--accent);
+}
+
+.drive-card .card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.drive-card .chip {
+  margin-left: 0;
+}
+
+.drive-card .actions {
+  margin: var(--sp-2) 0 0;
 }
 
 /* Defragment block of a drive card: the button, its confirmation and the job's status wrap instead of overflowing. */
@@ -461,33 +468,12 @@ dd {
   align-items: center;
   gap: var(--sp-2) var(--sp-4);
   min-width: 0;
-  margin-top: var(--sp-4);
+  margin-top: var(--sp-2);
 }
 
 .drive-defrag > span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.drive-title {
-  margin-bottom: 2px;
-}
-
-.bar {
-  height: 8px;
-  margin: 8px 0 4px;
-  border-radius: 4px;
-  background: var(--border);
-  overflow: hidden;
-}
-
-.bar-fill {
-  height: 100%;
-  background: var(--accent);
-}
-
-.bar-fill.full {
-  background: var(--high);
 }
 
 .scan-line {
@@ -502,16 +488,43 @@ dd {
   text-align: left;
 }
 
+/* Scan results: breadcrumbs, map, children table, the two cards and the notes, one under the other. */
+.sto-results {
+  display: grid;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.sto-results > .dialog,
+.sto-results > p {
+  margin: 0;
+}
+
 .crumbs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  margin-bottom: 8px;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  min-width: 0;
 }
 
-.crumbs .button {
+.crumbs-trail {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crumbs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
   margin-left: auto;
+}
+
+.crumbs-actions .chip {
+  margin-left: 0;
 }
 
 .sep {
@@ -553,15 +566,11 @@ dd {
   margin-top: 12px;
 }
 
-td.wide {
-  max-width: 420px;
-}
-
 .panels {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 12px;
-  margin-top: 16px;
+  align-items: start;
+  gap: var(--sp-5);
 }
 
 @media (max-width: 1100px) {
@@ -582,17 +591,189 @@ td.wide {
 }
 
 .notes p {
-  margin: 8px 0 0;
+  margin: 0 0 var(--sp-3);
 }
 
-/* Cleanup */
+/* Storage and Cleanup tables: fixed layout inside a size container, so a narrow window hides the low-priority columns and wraps
+   the long text instead of scrolling sideways. A table that is its own block gets the border; inside a card it has none. */
+.sto-table {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.sto-table > table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.sto-table td {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sto-children,
+.cln-table {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-l);
+  overflow: clip;
+}
+
+.sto-table tbody tr:last-child > td {
+  border-bottom: 0;
+}
+
 tr.dim {
   opacity: 0.6;
 }
 
-td.wrap {
-  white-space: normal;
-  max-width: 560px;
+.sto-row {
+  cursor: default;
+}
+
+.sto-row:hover {
+  background: var(--hover);
+}
+
+.sto-row.open {
+  background: var(--selected);
+}
+
+.sto-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sto-table .num {
+  text-align: right;
+}
+
+/* Children table. Name takes what is left; the sized columns are the ones that may disappear, lowest priority first. */
+.sto-children col.sto-c-type {
+  width: 148px;
+}
+
+.sto-children col.sto-c-size {
+  width: 84px;
+}
+
+.sto-children col.sto-c-share {
+  width: 72px;
+}
+
+.sto-children col.sto-c-files {
+  width: 88px;
+}
+
+.sto-children col.sto-c-act {
+  width: 232px;
+}
+
+.sto-children td.sto-c-name .link-button {
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 860px) {
+  .sto-children .sto-c-type {
+    display: none;
+  }
+}
+
+@container (max-width: 720px) {
+  .sto-children .sto-c-share {
+    display: none;
+  }
+}
+
+@container (max-width: 650px) {
+  .sto-children .sto-c-files {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .sto-children col.sto-c-act {
+    width: 124px;
+  }
+}
+
+/* Largest files. */
+.sto-files col.sto-c-fsize {
+  width: 84px;
+}
+
+.sto-files col.sto-c-fdate {
+  width: 96px;
+}
+
+.sto-files td {
+  vertical-align: top;
+}
+
+@container (max-width: 440px) {
+  .sto-files .sto-c-fdate {
+    display: none;
+  }
+}
+
+/* Cleanup categories. */
+.cln-table col.cln-c-sel {
+  width: 44px;
+}
+
+.cln-table col.cln-c-files {
+  width: 84px;
+}
+
+.cln-table col.cln-c-space {
+  width: 96px;
+}
+
+.cln-table td.cln-c-sel,
+.cln-table th.cln-c-sel {
+  padding-right: 0;
+}
+
+@container (max-width: 480px) {
+  .cln-table .cln-c-files {
+    display: none;
+  }
+}
+
+.cln-progress {
+  margin-bottom: var(--sp-5);
+}
+
+.cln-progress .progress {
+  margin-bottom: var(--sp-4);
+}
+
+.cln-progress .actions {
+  margin-bottom: 0;
+}
+
+.cln-progress .journal {
+  margin-top: 0;
+}
+
+.cln-progress .journal li:last-child {
+  border-bottom: 0;
+}
+
+.cln-recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cln-recent .chip {
+  flex: none;
+  margin-left: 0;
+}
+
+.cln-recent-text {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -600,15 +781,9 @@ td.wrap {
   margin: 0 0 8px;
 }
 
-/* Storage: row actions sit side by side; the confirm notice keeps its buttons together. */
-td .button.small + .button.small,
-.crumbs .button.small + .button.small {
+/* Row actions sit side by side (also in other tables); the confirm notice keeps its buttons together. */
+td .button.small + .button.small {
   margin-left: 6px;
-}
-
-/* Largest files: narrower name column so size and date stay inside the panel. */
-.panels td.wide {
-  max-width: 280px;
 }
 
 .notice.confirm .actions {
@@ -624,6 +799,10 @@ td .button.small + .button.small,
 
 .row-actions .button.small + .button.small {
   margin-left: 0;
+}
+
+.sto-children .row-actions {
+  margin-top: 0;
 }
 
 /* Tweaks */

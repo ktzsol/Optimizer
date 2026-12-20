@@ -1,5 +1,5 @@
 // Run with `node ui/src/lib/pages.check.ts` (Node strips the types).
-import { DEFAULT_SUB, SUB_TABS, TABS, fitTabs, isFillPage, pageLabel } from "./pages.ts";
+import { DEFAULT_STORAGE_SUB, DEFAULT_SUB, STORAGE_SUB_TABS, SUB_TABS, TABS, fitTabs, isFillPage, pageLabel } from "./pages.ts";
 
 function check(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
@@ -8,7 +8,7 @@ function check(cond: boolean, msg: string) {
 const tabIds = TABS.map((t) => t.id).join(",");
 check(new Set(TABS.map((t) => t.id)).size === TABS.length, "tab ids must be unique");
 check(
-  tabIds === "dashboard,system,storage,cleanup,network,tweaks,security,setup,settings",
+  tabIds === "dashboard,system,storage,network,tweaks,security,setup,settings",
   `tabs must be in the exact order of use, got ${tabIds}`,
 );
 check(TABS[0].id === "dashboard" && TABS[TABS.length - 1].id === "settings", "Overview first, Settings last");
@@ -18,7 +18,12 @@ check(new Set(SUB_TABS.map((s) => s.id)).size === SUB_TABS.length, "sub-page ids
 check(subIds === "processes,services,startup,drivers,usb,interrupts", `sub-pages must be in the exact order, got ${subIds}`);
 check(SUB_TABS.some((s) => s.id === DEFAULT_SUB), "the default sub-page exists");
 
-for (const t of [...TABS, ...SUB_TABS]) check(t.label.length > 0 && t.description.length > 0 && t.description.endsWith("."), `label and description for ${t.id}`);
+const storageSubIds = STORAGE_SUB_TABS.map((s) => s.id).join(",");
+check(storageSubIds === "drives,cleanup", `Storage sub-pages must be exactly Drives, Cleanup in that order, got ${storageSubIds}`);
+check(DEFAULT_STORAGE_SUB === "drives", "Drives is the default Storage sub-page");
+check(!STORAGE_SUB_TABS.some((s) => SUB_TABS.some((t) => t.id === (s.id as string))), "no id is shared between the System and Storage sub-pages");
+
+for (const t of [...TABS, ...SUB_TABS, ...STORAGE_SUB_TABS]) check(t.label.length > 0 && t.description.length > 0 && t.description.endsWith("."), `label and description for ${t.id}`);
 
 check(pageLabel("dashboard") === "Overview", "dashboard label");
 check(pageLabel("storage") === "Storage", "storage label");
@@ -26,6 +31,8 @@ check(pageLabel("system") === "System", "system without a sub-page is just the t
 check(pageLabel("system", "drivers") === "System: Drivers", "system with a sub-page");
 check(pageLabel("system", "usb") === "System: USB", "system with the USB sub-page");
 check(pageLabel("storage", "drivers") === "Storage", "a sub-page only counts inside the hub");
+check(pageLabel("storage", "cleanup") === "Storage: Cleanup", "storage with the Cleanup sub-page");
+check(pageLabel("storage", "drives") === "Storage: Drives", "storage with the Drives sub-page");
 
 // isFillPage truth table: only System with Processes, Services, Startup or Drivers.
 for (const t of TABS) {

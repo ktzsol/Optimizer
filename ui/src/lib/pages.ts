@@ -1,10 +1,13 @@
-export type Page = "dashboard" | "system" | "storage" | "cleanup" | "network" | "tweaks" | "security" | "setup" | "settings";
+export type Page = "dashboard" | "system" | "storage" | "network" | "tweaks" | "security" | "setup" | "settings";
 
 /** Pages of the System hub, shown behind a second tab strip. */
 export type SubPage = "processes" | "services" | "startup" | "drivers" | "usb" | "interrupts";
 
+/** Pages of the Storage tab, shown behind the same second tab strip. */
+export type StorageSub = "drives" | "cleanup";
+
 export type TabItem = { id: Page; label: string; description: string };
-export type SubTabItem = { id: SubPage; label: string; description: string };
+export type SubTabItem<T extends string = SubPage> = { id: T; label: string; description: string };
 
 export const OVERVIEW_LABEL = "Overview";
 export const OVERVIEW_DESCRIPTION = "Your PC at a glance.";
@@ -13,8 +16,7 @@ export const OVERVIEW_DESCRIPTION = "Your PC at a glance.";
 export const TABS: TabItem[] = [
   { id: "dashboard", label: OVERVIEW_LABEL, description: OVERVIEW_DESCRIPTION },
   { id: "system", label: "System", description: "Processes, services, startup items, drivers, USB and interrupts." },
-  { id: "storage", label: "Storage", description: "See what is using space on each drive." },
-  { id: "cleanup", label: "Cleanup", description: "Free space by deleting temporary and cache files." },
+  { id: "storage", label: "Storage", description: "See what is using space on each drive and free it up." },
   { id: "network", label: "Network", description: "Adapters, link speed, addresses and live traffic." },
   { id: "tweaks", label: "Tweaks", description: "Apply a preset, or apply and undo single Windows tweaks." },
   { id: "security", label: "Security", description: "Windows protections and whether they are on." },
@@ -33,10 +35,22 @@ export const SUB_TABS: SubTabItem[] = [
 
 export const DEFAULT_SUB: SubPage = "processes";
 
-/** The label of the page on screen; inside the System hub it names the sub-page too. */
-export function pageLabel(p: Page, sub?: SubPage): string {
+export const STORAGE_SUB_TABS: SubTabItem<StorageSub>[] = [
+  { id: "drives", label: "Drives", description: "See what is using space on each drive." },
+  { id: "cleanup", label: "Cleanup", description: "Free space by deleting temporary and cache files." },
+];
+
+export const DEFAULT_STORAGE_SUB: StorageSub = "drives";
+
+/** The label of the page on screen; inside the System hub and the Storage tab it names the sub-page too. */
+export function pageLabel(p: Page, sub?: SubPage | StorageSub): string {
   const tab = TABS.find((t) => t.id === p)?.label ?? p;
-  if (p === "system" && sub !== undefined) return `${tab}: ${SUB_TABS.find((s) => s.id === sub)?.label ?? sub}`;
+  if (sub === undefined) return tab;
+  if (p === "system") return `${tab}: ${SUB_TABS.find((s) => s.id === sub)?.label ?? sub}`;
+  if (p === "storage") {
+    const label = STORAGE_SUB_TABS.find((s) => s.id === sub)?.label;
+    if (label !== undefined) return `${tab}: ${label}`;
+  }
   return tab;
 }
 

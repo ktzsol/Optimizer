@@ -8,15 +8,11 @@ import {
   type JournalEntry,
 } from "../bindings";
 import { describeError } from "../lib/errors";
-import { formatBytes } from "../lib/format";
+import { count, formatBytes } from "../lib/format";
 import { usePoll } from "../lib/usePoll";
-import { AlertDialog } from "../components/AlertDialog";
+import { Button, Card, Checkbox, Chip, Dialog, Notice, PageHeader, ProgressBar, Section } from "../components/ui";
 
 const POLL_MS = 500;
-
-function count(n: number): string {
-  return n.toLocaleString();
-}
 
 function skippedNote(r: CleanupCategoryResult): string {
   const parts: string[] = [];
@@ -130,48 +126,52 @@ export default function Cleanup() {
   const nameOf = (id: string) => categories.find((c) => c.id === id)?.name ?? id;
   const reportsFiles = (id: string) => categories.find((c) => c.id === id)?.reportsFiles ?? true;
   const runnable = plan?.items.filter((i) => i.blockedReason === null) ?? [];
-  const finished = progress && progress.state !== "running";
 
   return (
-    <section>
-      <h1>Cleanup</h1>
-      <p className="muted">
+    <section className="page cleanup">
+      <PageHeader title="Cleanup">
         Removes only temporary and cache files that programs recreate, from a fixed list of places. Files are
         deleted permanently (they don&rsquo;t go to the Recycle Bin), so you review what will be removed first.
-      </p>
+      </PageHeader>
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
 
-      <div className="table-wrap">
+      <div className="sto-table cln-table">
         <table>
+          <colgroup>
+            <col className="cln-c-sel" />
+            <col className="cln-c-what" />
+            <col className="cln-c-files" />
+            <col className="cln-c-space" />
+          </colgroup>
           <thead>
             <tr>
-              <th aria-label="Select" />
-              <th>What</th>
-              <th className="num">Files</th>
-              <th className="num">Space</th>
+              <th className="cln-c-sel" aria-label="Select" />
+              <th className="cln-c-what">What</th>
+              <th className="cln-c-files num">Files</th>
+              <th className="cln-c-space num">Space</th>
             </tr>
           </thead>
           <tbody>
             {categories.map((c) => {
               const item = plan?.items.find((i) => i.id === c.id);
               return (
-                <tr key={c.id} className={c.available ? "" : "dim"}>
-                  <td>
-                    <input
-                      type="checkbox"
+                <tr key={c.id} data-cleanup={c.id} className={c.available ? undefined : "dim"}>
+                  <td className="cln-c-sel">
+                    <Checkbox
+                      label={null}
                       aria-label={`Include ${c.name}`}
                       checked={selected.has(c.id)}
                       disabled={!c.available || running}
                       onChange={() => toggle(c.id)}
                     />
                   </td>
-                  <td className="wrap">
+                  <td className="cln-c-what">
                     <strong>{c.name}</strong>
-                    {c.needsAdmin && <span className="chip changed">admin</span>}
+                    {c.needsAdmin && <Chip tone="changed">admin</Chip>}
                     <div className="muted-inline">{c.available ? c.description : c.unavailableReason}</div>
                     {item?.blockedReason && <div className="result bad">{item.blockedReason}</div>}
                     {item?.warning && <div className="result bad">Not everything can be cleaned: {item.warning}</div>}
@@ -181,10 +181,10 @@ export default function Cleanup() {
                       </div>
                     )}
                   </td>
-                  <td className="num">
+                  <td className="cln-c-files num">
                     {item && !item.blockedReason ? (c.reportsFiles ? count(item.files) : "—") : ""}
                   </td>
-                  <td className="num">{item && !item.blockedReason ? formatBytes(item.bytes) : ""}</td>
+                  <td className="cln-c-space num">{item && !item.blockedReason ? formatBytes(item.bytes) : ""}</td>
                 </tr>
               );
             })}
@@ -193,67 +193,57 @@ export default function Cleanup() {
       </div>
 
       <div className="actions spaced">
-        <button
-          type="button"
-          className="button primary"
-          disabled={selected.size === 0 || analyzing || running}
-          onClick={analyze}
-        >
+        <Button variant="primary" disabled={selected.size === 0 || analyzing || running} onClick={analyze}>
           {analyzing ? "Analyzing…" : plan ? "Analyze again" : "Analyze selected"}
-        </button>
+        </Button>
         {plan && runnable.length > 0 && !confirming && !running && (
-          <button type="button" className="button" onClick={() => setConfirming(true)}>
-            Clean {formatBytes(plan.totalBytes)}&hellip;
-          </button>
+          <Button onClick={() => setConfirming(true)}>Clean {formatBytes(plan.totalBytes)}&hellip;</Button>
         )}
         {plan && runnable.length === 0 && <span className="muted-inline">Nothing here can be cleaned right now.</span>}
       </div>
 
       {plan && confirming && (
-        <AlertDialog labelledBy="cleanup-confirm-title" onCancel={() => setConfirming(false)} className="notice confirm">
-          <p>
-            <strong id="cleanup-confirm-title">
-              Permanently delete about {formatBytes(plan.totalBytes)} in {count(plan.totalFiles)} files?
-            </strong>
-          </p>
+        <Dialog
+          tone="danger"
+          title={`Permanently delete about ${formatBytes(plan.totalBytes)} in ${count(plan.totalFiles)} files?`}
+          onCancel={() => setConfirming(false)}
+          actions={
+            <>
+              <Button variant="primary" onClick={run}>
+                Yes, delete permanently
+              </Button>
+              <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            </>
+          }
+        >
           <p>
             {runnable.map((i) => nameOf(i.id)).join(", ")}. This can&rsquo;t be undone. Files in use by running
             programs are skipped; close browsers first if you included their caches.
           </p>
-          <div className="actions">
-            <button type="button" className="button primary" onClick={run}>
-              Yes, delete permanently
-            </button>
-            <button type="button" className="button" onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </div>
-        </AlertDialog>
+        </Dialog>
       )}
 
       {progress && (
-        <div className="changes">
-          {running ? (
+        <Card
+          className="cln-progress"
+          title={
+            running
+              ? `Cleaning${progress.current ? `: ${nameOf(progress.current)}` : ""}`
+              : `${progress.state === "cancelled" ? "Stopped" : progress.state === "failed" ? "Failed" : "Done"}: ${formatBytes(progress.bytesFreed)} freed in ${count(progress.filesDeleted)} files`
+          }
+        >
+          {running && (
             <>
-              <h2>Cleaning{progress.current ? `: ${nameOf(progress.current)}` : ""}</h2>
+              <ProgressBar value={null} aria-label="Cleaning" />
               <p className="muted-inline">
                 {count(progress.filesDeleted)} files, {formatBytes(progress.bytesFreed)} freed so far
               </p>
               <div className="actions">
-                <button type="button" className="button" onClick={() => commands.cancelCleanup().catch((e: unknown) => setError(describeError(e)))}>
-                  Stop
-                </button>
+                <Button onClick={() => commands.cancelCleanup().catch((e: unknown) => setError(describeError(e)))}>Stop</Button>
               </div>
             </>
-          ) : (
-            finished && (
-              <h2>
-                {progress.state === "cancelled" ? "Stopped" : progress.state === "failed" ? "Failed" : "Done"}:{" "}
-                {formatBytes(progress.bytesFreed)} freed in {count(progress.filesDeleted)} files
-              </h2>
-            )
           )}
-          {progress.error && <p className="notice error">{progress.error}</p>}
+          {progress.error && <Notice tone="error">{progress.error}</Notice>}
           <ul className="journal">
             {progress.results.map((r) => (
               <li key={r.id}>
@@ -264,27 +254,28 @@ export default function Cleanup() {
               </li>
             ))}
           </ul>
-        </div>
+        </Card>
       )}
 
       {history.length > 0 && (
-        <div className="changes">
-          <h2>Recent cleanups</h2>
-          <ul className="journal">
+        <Section title="Recent cleanups">
+          <ul className="group cln-recent" aria-label="Recent cleanups">
             {history
               .filter((h) => h.kind === "cleanup.run" || h.kind === "cleanup.recycle_item")
               .map((h) => (
-                <li key={h.id}>
-                  <span className={`chip ${h.status === "ok" ? "new" : "changed"}`}>
+                <li key={h.id} className="group-row">
+                  <Chip tone={h.status === "ok" ? "new" : "changed"}>
                     {h.status === "ok" ? "ok" : h.status === "pending" ? "pending" : "incomplete"}
-                  </span>{" "}
-                  {new Date(h.at * 1000).toLocaleString()} &middot;{" "}
-                  {h.kind === "cleanup.recycle_item" && <>{h.targetId}: </>}
-                  {h.message ?? "in progress"}
+                  </Chip>
+                  <span className="cln-recent-text">
+                    {new Date(h.at * 1000).toLocaleString()} &middot;{" "}
+                    {h.kind === "cleanup.recycle_item" && <>{h.targetId}: </>}
+                    {h.message ?? "in progress"}
+                  </span>
                 </li>
               ))}
           </ul>
-        </div>
+        </Section>
       )}
     </section>
   );

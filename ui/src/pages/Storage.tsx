@@ -3,6 +3,7 @@ import {
   commands,
   type DefragStatus,
   type DriveInfo,
+  type LargeFile,
   type NodeChildren,
   type RevealTarget,
   type ScanProgress,
@@ -11,13 +12,12 @@ import {
 } from "../bindings";
 import { canDefrag, defragText } from "../lib/dashboardModel";
 import { describeError } from "../lib/errors";
-import { formatBytes } from "../lib/format";
+import { count, formatBytes } from "../lib/format";
 import { squarify } from "../lib/treemap";
 import { useDefrag, type DefragError } from "../lib/useDefrag";
 import { usePoll } from "../lib/usePoll";
-import { AlertDialog } from "../components/AlertDialog";
 import ContextMenu, { type MenuItem } from "../components/ContextMenu";
-import { Button, useContextMenu } from "../components/ui";
+import { Button, Card, Chip, Dialog, Notice, PageHeader, ProgressBar, useContextMenu } from "../components/ui";
 
 const POLL_MS = 500;
 const MAP_W = 1000;
@@ -31,10 +31,6 @@ const KIND_LABEL: Record<TreeNode["kind"], string> = {
   cloudFolder: "Cloud folder (not downloaded)",
   unreadable: "Couldn't be read",
 };
-
-function count(n: number): string {
-  return n.toLocaleString();
-}
 
 function percent(part: number, whole: number): string {
   return whole > 0 ? `${((part / whole) * 100).toFixed(part / whole < 0.1 ? 1 : 0)}%` : "-";
@@ -55,7 +51,36 @@ interface PendingMove {
   error: string | null;
 }
 
-const IN_BIN = <span className="chip changed">In Recycle Bin</span>;
+const IN_BIN = <Chip tone="changed">In Recycle Bin</Chip>;
+
+/** What one row of the children table or of Largest files offers; the inline buttons and the context menu both read it. */
+interface RowActions {
+  key: string;
+  target: RevealTarget;
+  name: string;
+  size: number;
+  canShow: boolean;
+  canMove: boolean;
+}
+
+function nodeActions(c: TreeNode): RowActions {
+  const shown = !c.removed && c.kind !== "filesLump" && c.kind !== "unreadable";
+  return {
+    key: nodeKey(c),
+    target: { kind: "node", id: c.id },
+    name: c.name,
+    size: c.size,
+    canShow: shown,
+    canMove: shown && c.kind !== "link" && c.kind !== "cloudFolder",
+  };
+}
+
+function fileActions(f: LargeFile, index: number): RowActions {
+  return { key: `file:${index}`, target: { kind: "largeFile", index }, name: f.name, size: f.size, canShow: !f.removed, canMove: !f.removed };
+}
+
+/** Largest files shows this many entries; the Show / Move targets index into the full list. */
+const LARGEST_SHOWN = 15;
 
 function nodeKey(n: TreeNode): string {
   return `${n.kind}:${n.id}`;
@@ -187,39 +212,33 @@ function DriveCard({
   const scanning = active && progress?.state === "running";
   const defraggable = canDefrag(drive);
   return (
-    <div
-      className={`drive-card ${active ? "active" : ""}`}
+    <Card
+      className={`drive-card${active ? " active" : ""}`}
+      title={
+        <>
+          <strong>{drive.id}</strong> {drive.label || "Local disk"}
+        </>
+      }
+      status={drive.isSystem ? <Chip tone="new">system</Chip> : undefined}
       data-drive-menu={defraggable ? "" : undefined}
       onContextMenu={defraggable ? onContextMenu : undefined}
     >
-      <div className="drive-title">
-        <strong>{drive.id}</strong> {drive.label || "Local disk"}
-        {drive.isSystem && <span className="chip new">system</span>}
-      </div>
       <div className="muted-inline">
         {drive.fs || "?"} &middot; {drive.kind}
       </div>
-      <div className="bar" role="img" aria-label={`${used.toFixed(0)}% used`}>
-        <div className={`bar-fill ${used > 90 ? "full" : ""}`} style={{ width: `${used}%` }} />
+      <div className="drive-bar">
+        <ProgressBar value={used / 100} tone={used > 90 ? "bad" : "default"} role="meter" aria-label={`${used.toFixed(0)}% used`} />
       </div>
       <div className="muted-inline">
         {formatBytes(drive.used)} used of {formatBytes(drive.total)} &middot; {formatBytes(drive.free)} free
       </div>
       <div className="actions">
         {scanning ? (
-          <button type="button" className="button" onClick={onCancel}>
-            Cancel
-          </button>
+          <Button onClick={onCancel}>Cancel</Button>
         ) : (
-          <button
-            type="button"
-            className="button primary"
-            disabled={!drive.scannable || busy}
-            title={drive.notScannableReason ?? undefined}
-            onClick={onScan}
-          >
+          <Button variant="primary" disabled={!drive.scannable || busy} title={drive.notScannableReason ?? undefined} onClick={onScan}>
             {active && progress?.state === "done" ? "Rescan" : "Scan"}
-          </button>
+          </Button>
         )}
         {!drive.scannable && <span className="muted-inline">{drive.notScannableReason}</span>}
       </div>
@@ -262,7 +281,7 @@ function DriveCard({
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -325,6 +344,10 @@ export default function Storage({ active }: { active: boolean }) {
     if (elevated === false) items.push({ kind: "note", label: "Needs administrator" });
     return items;
   }
+
+  // Right-click menu on a row of the children table or of Largest files: the same actions the row's buttons offer.
+  const rowMenu = useContextMenu<{ key: string }>();
+  const { target: rowMenuTarget, close: closeRowMenu } = rowMenu;
 
   const open = useCallback((id: number, nodeId: number) => {
     setPending(null);
@@ -439,17 +462,47 @@ export default function Storage({ active }: { active: boolean }) {
   const running = progress?.state === "running";
   const driveUsed = summary?.driveUsed ?? 0;
 
+  // The row behind the open row menu; the view can change under it (drill-down, a recycled item, a new scan).
+  let menuRow: RowActions | undefined;
+  if (rowMenuTarget && view && summary) {
+    const key = rowMenuTarget.value.key;
+    const node = view.children.find((c) => nodeKey(c) === key);
+    if (node) menuRow = nodeActions(node);
+    else {
+      const index = summary.largestFiles.slice(0, LARGEST_SHOWN).findIndex((_, i) => `file:${i}` === key);
+      if (index >= 0) menuRow = fileActions(summary.largestFiles[index], index);
+    }
+  }
+  const menuRowItems = menuRow ? rowMenuItems(menuRow) : [];
+  useEffect(() => {
+    if (rowMenuTarget && menuRowItems.length === 0) closeRowMenu();
+  }, [rowMenuTarget, menuRowItems.length, closeRowMenu]);
+
+  function rowMenuItems(r: RowActions): MenuItem[] {
+    const items: MenuItem[] = [];
+    if (r.canShow) items.push({ kind: "action", label: "Show in Explorer", onSelect: () => reveal(r.target) });
+    if (r.canMove) items.push({ kind: "action", label: "Move to Recycle Bin", onSelect: () => askToMove(r.target, r.name, r.size) });
+    return items;
+  }
+
+  /** Row props: only a row that offers an action is focusable and opens the row menu. */
+  function rowProps(r: RowActions, dim: boolean) {
+    const dimmed = dim ? " dim" : "";
+    if (!r.canShow && !r.canMove) return { className: dimmed.trim() || undefined };
+    const open = rowMenuTarget?.value.key === r.key ? " open" : "";
+    return { className: `sto-row${open}${dimmed}`, tabIndex: 0, ...rowMenu.bind({ key: r.key }) };
+  }
+
   return (
-    <section>
-      <h1>Storage</h1>
-      <p className="muted">
+    <section className="page storage">
+      <PageHeader title="Drives">
         Sizes are file sizes as listed by Windows. Nothing is changed unless you choose to move an item to the Recycle Bin;
         cloud-only files are not downloaded.
-      </p>
+      </PageHeader>
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
 
       {drivesLoading && <p className="muted">Loading drives&hellip;</p>}
@@ -489,139 +542,154 @@ export default function Storage({ active }: { active: boolean }) {
         />
       )}
 
-      {progress?.state === "cancelled" && <p className="notice info">Scan cancelled.</p>}
+      {rowMenuTarget && menuRow && menuRowItems.length > 0 && (
+        <ContextMenu
+          key={`${rowMenuTarget.value.key}:${rowMenuTarget.x}:${rowMenuTarget.y}`}
+          x={rowMenuTarget.x}
+          y={rowMenuTarget.y}
+          items={menuRowItems}
+          onClose={closeRowMenu}
+          label={`${menuRow.name} actions`}
+        />
+      )}
+
+      {progress?.state === "cancelled" && <Notice tone="info">Scan cancelled.</Notice>}
 
       {view && summary && (
-        <>
+        <div className="sto-results">
           <div className="crumbs" aria-label="Location">
-            {view.breadcrumb.map((c, i) => (
-              <span key={c.id}>
-                {i > 0 && <span className="sep"> &rsaquo; </span>}
-                {i === view.breadcrumb.length - 1 ? (
-                  <strong>{c.name}</strong>
-                ) : (
-                  <button type="button" className="link-button" onClick={() => open(summary.scanId, c.id)}>
-                    {c.name}
-                  </button>
-                )}
+            <span className="crumbs-trail">
+              {view.breadcrumb.map((c, i) => (
+                <span key={c.id}>
+                  {i > 0 && <span className="sep"> &rsaquo; </span>}
+                  {i === view.breadcrumb.length - 1 ? (
+                    <strong>{c.name}</strong>
+                  ) : (
+                    <button type="button" className="link-button" onClick={() => open(summary.scanId, c.id)}>
+                      {c.name}
+                    </button>
+                  )}
+                </span>
+              ))}
+              <span className="muted-inline">
+                {" "}
+                &middot; {formatBytes(view.node.size)} in {count(view.node.files)} files
               </span>
-            ))}
-            <span className="muted-inline">
-              {" "}
-              &middot; {formatBytes(view.node.size)} in {count(view.node.files)} files
             </span>
-            <button
-              type="button"
-              className="button small"
-              onClick={() => reveal({ kind: "node", id: view.node.id })}
-            >
-              Show in Explorer
-            </button>
-            {view.node.id !== 0 && !view.node.removed && (
-              <button
-                type="button"
-                className="button small"
-                onClick={() => askToMove({ kind: "node", id: view.node.id }, view.node.name, view.node.size, true)}
-              >
-                Move to Recycle Bin
-              </button>
-            )}
-            {view.node.removed && <> {IN_BIN}</>}
+            <span className="crumbs-actions">
+              <Button size="small" onClick={() => reveal({ kind: "node", id: view.node.id })}>
+                Show in Explorer
+              </Button>
+              {view.node.id !== 0 && !view.node.removed && (
+                <Button size="small" onClick={() => askToMove({ kind: "node", id: view.node.id }, view.node.name, view.node.size, true)}>
+                  Move to Recycle Bin
+                </Button>
+              )}
+              {view.node.removed && IN_BIN}
+            </span>
           </div>
 
           {pending && (
-            <AlertDialog
-              labelledBy="recycle-confirm-text"
+            <Dialog
+              tone="danger"
+              title={
+                pending.error === null ? (
+                  <>
+                    Move <strong>{pending.name}</strong> ({formatBytes(pending.size)}) to the Recycle Bin?
+                  </>
+                ) : (
+                  <>
+                    Couldn&rsquo;t move <strong>{pending.name}</strong>
+                  </>
+                )
+              }
               onCancel={() => {
                 if (!pending.busy) setPending(null);
               }}
-              className="notice confirm"
+              actions={
+                <>
+                  {pending.error === null && (
+                    <Button variant="primary" disabled={pending.busy} onClick={confirmMove}>
+                      {pending.busy ? "Moving…" : "Move"}
+                    </Button>
+                  )}
+                  <Button disabled={pending.busy} onClick={() => setPending(null)}>
+                    {pending.error === null ? "Cancel" : "Close"}
+                  </Button>
+                </>
+              }
             >
-              {pending.error === null ? (
-                <p id="recycle-confirm-text">
-                  Move <strong>{pending.name}</strong> ({formatBytes(pending.size)}) to the Recycle Bin? You can restore it
-                  from the Recycle Bin.
-                </p>
-              ) : (
-                <p id="recycle-confirm-text">
-                  Couldn&rsquo;t move <strong>{pending.name}</strong>: {pending.error}
-                </p>
-              )}
-              <div className="actions">
-                {pending.error === null && (
-                  <button type="button" className="button primary" disabled={pending.busy} onClick={confirmMove}>
-                    {pending.busy ? "Moving…" : "Move"}
-                  </button>
-                )}
-                <button type="button" className="button" disabled={pending.busy} onClick={() => setPending(null)}>
-                  {pending.error === null ? "Cancel" : "Close"}
-                </button>
-              </div>
-            </AlertDialog>
+              {pending.error === null ? <p>You can restore it from the Recycle Bin.</p> : <p>{pending.error}</p>}
+            </Dialog>
           )}
           {movedAny && <p className="muted-inline">Sizes update after the next scan.</p>}
 
           <Treemap data={view} onOpen={(n) => open(summary.scanId, n.id)} />
 
-          <div className="table-wrap spaced">
+          <div className="sto-table sto-children">
             <table>
+              <colgroup>
+                <col className="sto-c-name" />
+                <col className="sto-c-type" />
+                <col className="sto-c-size" />
+                <col className="sto-c-share" />
+                <col className="sto-c-files" />
+                <col className="sto-c-act" />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Type</th>
-                  <th className="num">Size</th>
-                  <th className="num">Share</th>
-                  <th className="num">Files</th>
-                  <th />
+                  <th className="sto-c-name">Name</th>
+                  <th className="sto-c-type">Type</th>
+                  <th className="sto-c-size num">Size</th>
+                  <th className="sto-c-share num">Share</th>
+                  <th className="sto-c-files num">Files</th>
+                  <th className="sto-c-act" />
                 </tr>
               </thead>
               <tbody>
-                {view.children.map((c) => (
-                  <tr key={nodeKey(c)} className={c.removed ? "dim" : undefined}>
-                    <td className="trunc wide">
-                      {c.removed && <>{IN_BIN} </>}
-                      {c.hasChildren && !c.removed ? (
-                        <button type="button" className="link-button" onClick={() => open(summary.scanId, c.id)}>
-                          {c.name}
-                        </button>
-                      ) : (
-                        c.name
-                      )}
-                    </td>
-                    <td className="nw">{KIND_LABEL[c.kind]}</td>
-                    <td className="num">{formatBytes(c.size)}</td>
-                    <td className="num">{percent(c.size, view.node.size)}</td>
-                    <td className="num">{count(c.files)}</td>
-                    <td>
-                      {c.kind !== "filesLump" && c.kind !== "unreadable" && !c.removed && (
-                        <button
-                          type="button"
-                          className="button small"
-                          onClick={() => reveal({ kind: "node", id: c.id })}
-                        >
-                          Show
-                        </button>
-                      )}
-                      {c.kind !== "filesLump" && c.kind !== "unreadable" && c.kind !== "link" && c.kind !== "cloudFolder" && !c.removed && (
-                        <button
-                          type="button"
-                          className="button small"
-                          onClick={() => askToMove({ kind: "node", id: c.id }, c.name, c.size)}
-                        >
-                          Move to Recycle Bin
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {view.children.map((c) => {
+                  const a = nodeActions(c);
+                  return (
+                    <tr key={a.key} {...rowProps(a, c.removed)}>
+                      <td className="sto-c-name">
+                        {c.removed && <>{IN_BIN} </>}
+                        {c.hasChildren && !c.removed ? (
+                          <button type="button" className="link-button" onClick={() => open(summary.scanId, c.id)}>
+                            {c.name}
+                          </button>
+                        ) : (
+                          c.name
+                        )}
+                      </td>
+                      <td className="sto-c-type">{KIND_LABEL[c.kind]}</td>
+                      <td className="sto-c-size num">{formatBytes(c.size)}</td>
+                      <td className="sto-c-share num">{percent(c.size, view.node.size)}</td>
+                      <td className="sto-c-files num">{count(c.files)}</td>
+                      <td className="sto-c-act">
+                        <div className="row-actions">
+                          {a.canShow && (
+                            <Button size="small" onClick={() => reveal(a.target)}>
+                              Show
+                            </Button>
+                          )}
+                          {a.canMove && (
+                            <Button size="small" onClick={() => askToMove(a.target, c.name, c.size)}>
+                              Move to Recycle Bin
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {view.hiddenCount > 0 && (
                   <tr>
-                    <td colSpan={2} className="muted-inline">
-                      {count(view.hiddenCount)} smaller items
-                    </td>
-                    <td className="num">{formatBytes(view.hiddenBytes)}</td>
-                    <td className="num">{percent(view.hiddenBytes, view.node.size)}</td>
-                    <td colSpan={2} />
+                    <td className="sto-c-name muted-inline">{count(view.hiddenCount)} smaller items</td>
+                    <td className="sto-c-type" />
+                    <td className="sto-c-size num">{formatBytes(view.hiddenBytes)}</td>
+                    <td className="sto-c-share num">{percent(view.hiddenBytes, view.node.size)}</td>
+                    <td className="sto-c-files" />
+                    <td className="sto-c-act" />
                   </tr>
                 )}
               </tbody>
@@ -629,56 +697,58 @@ export default function Storage({ active }: { active: boolean }) {
           </div>
 
           <div className="panels">
-            <div className="panel">
-              <h2>Largest files on {summary.driveId}</h2>
-              <table>
-                <tbody>
-                  {summary.largestFiles.slice(0, 15).map((f, i) => (
-                    <tr key={`${f.folder}\\${f.name}`} className={f.removed ? "dim" : undefined}>
-                      <td className="trunc wide" title={`${f.folder}\\${f.name}`}>
-                        {f.removed && <>{IN_BIN} </>}
-                        {f.name}
-                        <div className="muted-inline path">{f.folder}</div>
-                        {!f.removed && (
-                          <div className="row-actions">
-                            <button
-                              type="button"
-                              className="button small"
-                              onClick={() => reveal({ kind: "largeFile", index: i })}
-                            >
-                              Show
-                            </button>
-                            <button
-                              type="button"
-                              className="button small"
-                              onClick={() => askToMove({ kind: "largeFile", index: i }, f.name, f.size)}
-                            >
-                              Move to Recycle Bin
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                      <td className="num">{formatBytes(f.size)}</td>
-                      <td className="num muted-inline">{when(f.modified)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="panel">
-              <h2>By file type</h2>
-              <table>
-                <tbody>
-                  {summary.extensions.map((x) => (
-                    <tr key={x.ext}>
-                      <td>{x.ext === "" ? "(no extension)" : `.${x.ext}`}</td>
-                      <td className="num">{formatBytes(x.bytes)}</td>
-                      <td className="num muted-inline">{count(x.files)} files</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Card title={`Largest files on ${summary.driveId}`}>
+              <div className="sto-table sto-files">
+                <table>
+                  <colgroup>
+                    <col className="sto-c-fname" />
+                    <col className="sto-c-fsize" />
+                    <col className="sto-c-fdate" />
+                  </colgroup>
+                  <tbody>
+                    {summary.largestFiles.slice(0, LARGEST_SHOWN).map((f, i) => {
+                      const a = fileActions(f, i);
+                      return (
+                        <tr key={`${f.folder}\\${f.name}`} {...rowProps(a, f.removed)}>
+                          <td className="sto-c-fname" title={`${f.folder}\\${f.name}`}>
+                            {f.removed && <>{IN_BIN} </>}
+                            {f.name}
+                            <div className="muted-inline path">{f.folder}</div>
+                            {!f.removed && (
+                              <div className="row-actions">
+                                <Button size="small" onClick={() => reveal(a.target)}>
+                                  Show
+                                </Button>
+                                <Button size="small" onClick={() => askToMove(a.target, f.name, f.size)}>
+                                  Move to Recycle Bin
+                                </Button>
+                              </div>
+                            )}
+                          </td>
+                          <td className="sto-c-fsize num">{formatBytes(f.size)}</td>
+                          <td className="sto-c-fdate num muted-inline">{when(f.modified)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+            <Card title="By file type">
+              <div className="sto-table sto-types">
+                <table>
+                  <tbody>
+                    {summary.extensions.map((x) => (
+                      <tr key={x.ext}>
+                        <td>{x.ext === "" ? "(no extension)" : `.${x.ext}`}</td>
+                        <td className="num">{formatBytes(x.bytes)}</td>
+                        <td className="num muted-inline">{count(x.files)} files</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
           </div>
 
           <div className="notes muted-inline">
@@ -703,7 +773,7 @@ export default function Storage({ active }: { active: boolean }) {
               <p>This drive has more folders than the map keeps in detail. Totals are complete, but some folders are shown combined into their parent and the largest-files list may miss files inside them.</p>
             )}
           </div>
-        </>
+        </div>
       )}
     </section>
   );
