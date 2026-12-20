@@ -1,7 +1,7 @@
 //! Raw SMBIOS table: firmware, board, socket and per-DIMM details. `parse` is pure and never
 //! indexes out of bounds, so a truncated or hostile table can only yield fewer fields.
 
-use core_types::MemoryModule;
+use core_types::{MemoryModule, MemorySlot};
 use windows::Win32::System::SystemInformation::{FIRMWARE_TABLE_PROVIDER, GetSystemFirmwareTable};
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -145,13 +145,18 @@ fn nonzero_u32(v: Option<u16>) -> Option<u32> {
     v.filter(|s| *s != 0).map(u32::from)
 }
 
-fn module(r: &Record<'_>) -> Option<MemoryModule> {
-    let size_bytes = match r.u16(0x0C)? {
+/// Size of a type-17 record in bytes. `None` for an empty slot (0), an unknown size (0xFFFF) or a truncated record.
+fn size_bytes(r: &Record<'_>) -> Option<u64> {
+    Some(match r.u16(0x0C)? {
         0 | 0xFFFF => return None,
         0x7FFF => u64::from(r.u32(0x1C)? & 0x7FFF_FFFF) * 1024 * 1024,
         v if v & 0x8000 != 0 => u64::from(v & 0x7FFF) * 1024,
         v => u64::from(v) * 1024 * 1024,
-    };
+    })
+}
+
+fn module(r: &Record<'_>) -> Option<MemoryModule> {
+    let size_bytes = size_bytes(r)?;
     let speed = |off: usize, ext: usize| match r.u16(off) {
         Some(0xFFFF) => r.u32(ext).filter(|v| *v != 0),
         other => nonzero_u32(other),
@@ -218,8 +223,34 @@ pub(crate) fn parse(buf: &[u8]) -> Smbios {
     out
 }
 
-/// Reads and parses the firmware table.
-pub(crate) fn read() -> Result<Smbios, String> {
+/// Every type-17 (memory device) record in file order, empty slots included. A size of 0 or 0xFFFF (unknown) is
+/// reported as not populated. Never indexes out of bounds.
+pub(crate) fn slots(buf: &[u8]) -> Vec<MemorySlot> {
+    if buf.len() < 8 {
+        return Vec::new();
+    }
+    let declared = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]) as usize;
+    let table = &buf[8..buf.len().min(8usize.saturating_add(declared))];
+    let width = |v: Option<u16>| v.filter(|w| *w != 0 && *w != 0xFFFF);
+    records(table)
+        .into_iter()
+        .filter(|(ty, _)| *ty == 17)
+        .map(|(_, r)| {
+            let size = size_bytes(&r);
+            MemorySlot {
+                locator: r.string(0x10),
+                bank_locator: r.string(0x11),
+                populated: size.is_some(),
+                size_bytes: size,
+                total_width_bits: width(r.u16(0x08)),
+                data_width_bits: width(r.u16(0x0A)),
+            }
+        })
+        .collect()
+}
+
+/// The raw `GetSystemFirmwareTable("RSMB")` result (8-byte header, then the table).
+pub(crate) fn read_raw() -> Result<Vec<u8>, String> {
     let sig = FIRMWARE_TABLE_PROVIDER(u32::from_be_bytes(*b"RSMB"));
     // SAFETY: a `None` buffer is the documented size query.
     let size = unsafe { GetSystemFirmwareTable(sig, 0, None) } as usize;
@@ -233,7 +264,12 @@ pub(crate) fn read() -> Result<Smbios, String> {
         return Err("GetSystemFirmwareTable failed".to_owned());
     }
     buf.truncate(got);
-    Ok(parse(&buf))
+    Ok(buf)
+}
+
+/// Reads and parses the firmware table.
+pub(crate) fn read() -> Result<Smbios, String> {
+    Ok(parse(&read_raw()?))
 }
 
 #[cfg(test)]
@@ -361,6 +397,46 @@ mod tests {
         assert!(mk(0xFFFF).is_empty());
         assert_eq!(mk(0x8000 | 512)[0].size_bytes, 512 * 1024);
         assert_eq!(mk(4096)[0].size_bytes, 4096 * 1024 * 1024);
+    }
+
+    #[test]
+    fn slots_include_empty_and_unknown() {
+        let mut t = Vec::new();
+        // Empty slot with widths set (firmware often leaves them).
+        t.extend(structure(17, 0x5C, &|v| { put16(v, 0x0C, 0); put16(v, 0x08, 64); put16(v, 0x0A, 64); v[0x10] = 1; v[0x11] = 2; }, &["DIMM_A1", "BANK 0"]));
+        // 16 GB via the extended size, 80-bit total (ECC) and 64-bit data.
+        t.extend(structure(17, 0x5C, &|v| {
+            put16(v, 0x0C, 0x7FFF);
+            v[0x1C..0x20].copy_from_slice(&16384u32.to_le_bytes());
+            put16(v, 0x08, 80);
+            put16(v, 0x0A, 64);
+            v[0x10] = 1;
+        }, &["DIMM_B2"]));
+        // Unknown size, unknown widths.
+        t.extend(structure(17, 0x5C, &|v| { put16(v, 0x0C, 0xFFFF); put16(v, 0x08, 0xFFFF); put16(v, 0x0A, 0xFFFF); }, &[]));
+        // Truncated record with no size field at all.
+        t.extend(structure(17, 0x0A, &|_| {}, &[]));
+        t.extend(structure(2, 0x10, &|v| v[4] = 1, &["IGNORED"]));
+        t.extend(structure(127, 4, &|_| {}, &[]));
+        let mut buf = vec![0, 3, 6, 0];
+        buf.extend((t.len() as u32).to_le_bytes());
+        buf.extend(t);
+
+        let s = slots(&buf);
+        assert_eq!(s.len(), 4);
+        assert_eq!((s[0].locator.as_deref(), s[0].bank_locator.as_deref()), (Some("DIMM_A1"), Some("BANK 0")));
+        assert!(!s[0].populated);
+        assert_eq!(s[0].size_bytes, None);
+        assert_eq!((s[0].total_width_bits, s[0].data_width_bits), (Some(64), Some(64)));
+        assert!(s[1].populated);
+        assert_eq!(s[1].size_bytes, Some(16 * 1024 * 1024 * 1024));
+        assert_eq!((s[1].total_width_bits, s[1].data_width_bits), (Some(80), Some(64)));
+        assert!(!s[2].populated);
+        assert_eq!((s[2].total_width_bits, s[2].data_width_bits), (None, None));
+        assert!(!s[3].populated);
+        for n in 0..buf.len() {
+            let _ = slots(&buf[..n]);
+        }
     }
 
     #[test]

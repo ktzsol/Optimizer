@@ -1,13 +1,15 @@
 //! Read-only "System specs" (CPU-Z style) gathered in user mode: CPUID, processor topology,
 //! raw SMBIOS, DXGI and WMI. DRAM timings are read separately (see `dram_timings`) through the
-//! user-installed PawnIO driver; SPD data is not read.
+//! user-installed PawnIO driver; of the SPD data only the DDR5 hub temperature is read (see `hwsensors`).
 
 mod codename;
 mod cpu_temp;
 pub use cpu_temp::CpuTempReader;
 mod cpuid;
+mod diskinfo;
 mod disks;
 mod gpu;
+mod hwsensors;
 mod imc_intel;
 mod nvme;
 mod pawnio;
@@ -279,6 +281,31 @@ pub fn disk_details() -> Result<Vec<DiskDetail>, String> {
     let _guard = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let set = probe_disks()?;
     Ok(set.probes.iter().map(|p| resolve_probe(p, &set)).collect())
+}
+
+/// Blocking; never panics. Per-disk extras for the Disk detail view: PCIe / SATA link, sector sizes, TRIM,
+/// write cache, volumes, temperature thresholds, the full NVMe health log and the SATA SMART table. Same disk
+/// order as `disk_details`. Call it when a disk view opens or is refreshed, not on a timer (a SATA SMART read
+/// may spin up a sleeping HDD). Read-only apart from the elevated SATA fallback's whitelisted read commands.
+/// `Err` only when MSFT_PhysicalDisk itself cannot be read.
+pub fn disk_info() -> Result<Vec<core_types::DiskInfo>, String> {
+    let _guard = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    diskinfo::collect()
+}
+
+/// Blocking; never panics, never fails. Per-core temperature, power, voltage, clocks and activity, AMD SMU limits and
+/// rails, per-CCD temperatures, Intel power limits and the microcode revision for the CPU detail view.
+/// `thread_usage` = latest usage % per logical processor (index = logical processor number). The unelevated fields are
+/// always filled; the elevated ones need PawnIO and an elevated process (`sensor_status` says which).
+/// Read-only; see `hwsensors` for the exact driver calls.
+pub fn cpu_details(thread_usage: &[f32]) -> core_types::CpuDetails {
+    hwsensors::cpu_details(thread_usage)
+}
+
+/// Blocking; never panics, never fails. Every SMBIOS memory slot (empty ones included) and, for DDR5, the module
+/// temperatures read from the SPD hubs over the chipset's SMBus (read-only).
+pub fn memory_details() -> core_types::MemoryDetails {
+    hwsensors::memory_details()
 }
 
 static TIMINGS_LOCK: Mutex<()> = Mutex::new(());

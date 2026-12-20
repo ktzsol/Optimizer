@@ -1,7 +1,18 @@
 //! Minimal raw client for the PawnIO driver (`\\?\GLOBALROOT\Device\PawnIO`). The control codes and the
 //! 32-byte function-name framing follow the driver's public interface as used by LibreHardwareMonitor.
-//! Only the embedded, signed `AMDFamily17`, `IntelMCHBAR` and `IntelMSR` modules are ever loaded, and only their
-//! read ioctls (`ioctl_read_smn`, `ioctl_read_dword`, `ioctl_read_qword`, `ioctl_read_msr`) are called.
+//! Only the embedded, signed `AMDFamily17`, `IntelMCHBAR`, `IntelMSR`, `RyzenSMU`, `SmbusPIIX4` and `SmbusI801`
+//! modules are ever loaded, and only these read-only ioctls are called:
+//! - `AMDFamily17`: `ioctl_read_msr`, `ioctl_read_smn` (addresses restricted by the caller)
+//! - `IntelMSR`: `ioctl_read_msr`
+//! - `IntelMCHBAR`: `ioctl_read_dword`, `ioctl_read_qword`
+//! - `RyzenSMU`: `ioctl_get_code_name`, `ioctl_resolve_pm_table`, `ioctl_update_pm_table`
+//!   (the driver's own copy-table-to-DRAM request), `ioctl_read_pm_table` (`ioctl_get_smu_version` in the live
+//!   test probe only)
+//! - `SmbusPIIX4` / `SmbusI801`: `ioctl_identity`, `ioctl_piix4_port_sel` with the argument -1 only (query),
+//!   `ioctl_smbus_xfer` as a read (direction 1) of the BYTE_DATA protocol on SPD addresses 0x50..=0x57 only.
+//!
+//! Never called: any `ioctl_write_*`, `ioctl_send_smu_command`, `ioctl_read_smu_register`, `ioctl_clock_freq`,
+//! `ioctl_piix4_port_sel` with a port, and any SMBus write or QUICK transfer.
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GENERIC_READ, GENERIC_WRITE, HANDLE,
@@ -23,6 +34,15 @@ pub(crate) const INTEL_MCHBAR: &[u8] = include_bytes!("../../resources/pawnio/In
 
 /// The signed `IntelMSR` PawnIO module (LGPL-2.1-or-later; see THIRD_PARTY_NOTICES.md).
 pub(crate) const INTEL_MSR: &[u8] = include_bytes!("../../resources/pawnio/IntelMSR.bin");
+
+/// The signed `RyzenSMU` PawnIO module (LGPL-2.1-or-later; see THIRD_PARTY_NOTICES.md).
+pub(crate) const RYZEN_SMU: &[u8] = include_bytes!("../../resources/pawnio/RyzenSMU.bin");
+
+/// The signed `SmbusPIIX4` PawnIO module (LGPL-2.1-or-later; see THIRD_PARTY_NOTICES.md).
+pub(crate) const SMBUS_PIIX4: &[u8] = include_bytes!("../../resources/pawnio/SmbusPIIX4.bin");
+
+/// The signed `SmbusI801` PawnIO module (LGPL-2.1-or-later; see THIRD_PARTY_NOTICES.md).
+pub(crate) const SMBUS_I801: &[u8] = include_bytes!("../../resources/pawnio/SmbusI801.bin");
 
 const IOCTL_LOAD: u32 = 0xA1B2_2084;
 const IOCTL_EXECUTE: u32 = 0xA1B2_2104;
@@ -152,7 +172,7 @@ impl PawnIo {
     }
 }
 
-/// Holder of the machine-wide PCI bus mutex that other hardware tools also use.
+/// Holder of a machine-wide hardware-bus mutex (PCI or SMBus) that other hardware tools also use.
 pub(crate) struct PciLock(HANDLE);
 
 impl Drop for PciLock {
@@ -166,8 +186,17 @@ impl Drop for PciLock {
 }
 
 pub(crate) fn lock_pci(timeout_ms: u32) -> Option<PciLock> {
+    lock_named(w!("Global\\Access_PCI"), timeout_ms)
+}
+
+/// The SMBus mutex other hardware tools take around SPD / sensor transfers.
+pub(crate) fn lock_smbus(timeout_ms: u32) -> Option<PciLock> {
+    lock_named(w!("Global\\Access_SMBUS.HTP.Method"), timeout_ms)
+}
+
+fn lock_named(name: windows::core::PCWSTR, timeout_ms: u32) -> Option<PciLock> {
     // SAFETY: the name is a valid NUL-terminated wide string literal; default security.
-    let h = unsafe { CreateMutexW(None, false, w!("Global\\Access_PCI")) }.ok()?;
+    let h = unsafe { CreateMutexW(None, false, name) }.ok()?;
     // SAFETY: `h` is a valid mutex handle.
     let r = unsafe { WaitForSingleObject(h, timeout_ms) };
     if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED {
@@ -243,5 +272,8 @@ mod tests {
         assert_eq!(AMD_FAMILY17.len(), 10652);
         assert_eq!(INTEL_MCHBAR.len(), 13332);
         assert_eq!(INTEL_MSR.len(), 5324);
+        assert_eq!(RYZEN_SMU.len(), 50764);
+        assert_eq!(SMBUS_PIIX4.len(), 42404);
+        assert_eq!(SMBUS_I801.len(), 55540);
     }
 }

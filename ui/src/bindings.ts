@@ -96,8 +96,27 @@ export const commands = {
 	systemSpecs: () => __TAURI_INVOKE<SystemSpecs>("system_specs"),
 	/**  Per-disk DRAM (NVMe HMB) and health. Opens each physical drive read-only. Read-only. */
 	diskHealth: () => __TAURI_INVOKE<DiskDetail[]>("disk_health"),
+	/**
+	 *  Extra per-disk readings for the Disk detail view (link, sectors, TRIM, volumes, thresholds, NVMe log,
+	 *  SATA SMART table). Call when a disk view opens or refreshes, not on a timer. Read-only.
+	 */
+	diskInfo: () => __TAURI_INVOKE<DiskInfo[]>("disk_info"),
 	/**  L3 (CCD) groups and per-core CPU masks of processor group 0. Read-only. */
 	cpuTopology: () => __TAURI_INVOKE<CpuTopology>("cpu_topology"),
+	/**
+	 *  Per-core temperature, power, voltage and clocks, AMD SMU limits and rails, per-CCD temperatures, Intel power
+	 *  limits and the microcode revision for the CPU detail view. Unelevated fields are always filled; the PawnIO ones
+	 *  need an elevated process (`sensorStatus`). Read-only.
+	 */
+	cpuDetails: () => __TAURI_INVOKE<CpuDetails>("cpu_details"),
+	/**  Every memory slot (empty ones included) and the DDR5 module temperatures for the Memory detail view. Read-only. */
+	memoryDetails: () => __TAURI_INVOKE<MemoryDetails>("memory_details"),
+	/**
+	 *  Temperature, hot-spot, board power, fan speed and core voltage of every hardware GPU for the GPU detail view,
+	 *  read through Windows and the vendor libraries of the installed display driver. Each reading is `None` when the
+	 *  driver doesn't report it. Call when the GPU view opens or refreshes, not on a timer. Read-only.
+	 */
+	gpuDetails: () => __TAURI_INVOKE<GpuSensors[]>("gpu_details"),
 	/**  USB host controllers, hubs, ports (including empty ones) and attached devices. Read-only. */
 	usbTopology: () => __TAURI_INVOKE<UsbTopology>("usb_topology"),
 	/**  Network adapters, addresses, link speed, counters and Wi-Fi link. Read-only; sends no traffic. */
@@ -331,6 +350,13 @@ export type BulkToggleResult = {
 	entries: StartupEntry[],
 };
 
+/**  Temperature of one AMD core complex die. */
+export type CcdTemp = {
+	/**  0-based CCD index. */
+	ccd: number,
+	tempC: number | null,
+};
+
 export type CheckState = "running" | "done" | "cancelled" | "failed";
 
 /**  One entry of the fixed, compiled-in cleanup catalog. The UI can only name these ids. */
@@ -403,6 +429,29 @@ export type CleanupState = "idle" | "running" | "done" | "cancelled" | "failed";
 /**  Offline = hint level None (named to avoid clashing with `Option::None`). */
 export type Connectivity = "unknown" | "offline" | "localAccess" | "internetAccess" | "constrainedInternetAccess";
 
+/**  One physical core. */
+export type CoreReading = {
+	/**  0-based physical core index in topology order. */
+	core: number,
+	/**  Logical processor numbers of the core (processor group 0). */
+	logicalCpus: number[],
+	/**
+	 *  AMD with a decoded power-management table: the table's core frequency. Otherwise the Windows performance
+	 *  counters (`Processor Frequency` x `% Processor Performance`), highest over the core's logical processors.
+	 */
+	clockMhz: number | null,
+	/**  Elevated: average clock since the previous reading (APERF delta over time, sleep included). */
+	effectiveClockMhz: number | null,
+	/**  Mean of the core's logical processors' latest usage. */
+	activePct: number | null,
+	/**  Elevated. AMD: power-management table. Intel: digital thermal sensor. */
+	tempC: number | null,
+	/**  Elevated. AMD: core energy counter delta. Intel: none (no per-core energy counter). */
+	powerW: number | null,
+	/**  Elevated. AMD: power-management table. Intel: IA32_PERF_STATUS. */
+	voltageV: number | null,
+};
+
 export type CpuCache = {
 	/**  1, 2, 3 (4 possible). */
 	level: number,
@@ -419,6 +468,23 @@ export type CpuCacheKind = "data" | "instruction" | "unified" | "trace";
 export type CpuCore = {
 	mask: number,
 	efficiencyClass: number,
+};
+
+/**  Readings for the CPU detail view. Absent readings are `None` / empty, never 0. */
+export type CpuDetails = {
+	/**  Microcode revision from the registry (no driver needed). */
+	microcodeRevision: number | null,
+	/**  Whether the elevated PawnIO readings (temperature, power, voltage, effective clock, SMU, limits) could be taken. */
+	sensorStatus: SensorAccess,
+	/**  One entry per physical core in topology order. Filled with the unelevated fields whenever the topology is readable. */
+	cores: CoreReading[],
+	/**  AMD per-CCD temperatures (only CCDs that report a valid reading). */
+	ccdTemps: CcdTemp[],
+	/**  AMD power-management table version, whenever it could be resolved (even if this version is not decoded). */
+	pmTableVersion: number | null,
+	/**  AMD SMU readings; only for documented power-management table versions. */
+	smu: SmuReadings | null,
+	intelLimits: IntelPowerLimits | null,
 };
 
 export type CpuInfo = {
@@ -540,6 +606,46 @@ export type DiskHealth = {
 
 export type DiskHealthStatus = "ok" | "needsAdmin" | "notReported" | "failed";
 
+/**
+ *  Extra readings of one physical disk, in the same order as `disk_health` / `system_specs` disks.
+ *  Absent readings are `None` / empty, never 0.
+ */
+export type DiskInfo = {
+	/**  MSFT_PhysicalDisk.DeviceId (the `\\.\PhysicalDriveN` number). */
+	diskNumber: number | null,
+	/**  Same string as `DiskSpecs.model`, for matching. */
+	model: string | null,
+	/**  Same as `DiskSpecs.size_bytes`. */
+	sizeBytes: number | null,
+	/**  Same as `DiskSpecs.firmware`. */
+	firmware: string | null,
+	/**  "NVMe" | "SATA" | another bus label, as `DiskSpecs.bus_type`. */
+	interface: string | null,
+	/**  Current PCIe generation 1..=6. */
+	pcieGen: number | null,
+	/**  Current PCIe lanes. */
+	pcieWidth: number | null,
+	pcieGenMax: number | null,
+	pcieWidthMax: number | null,
+	/**  Current negotiated SATA speed: 1.5, 3.0 or 6.0. */
+	sataGbps: number | null,
+	/**  Highest supported SATA speed. */
+	sataGbpsMax: number | null,
+	logicalSectorBytes: number | null,
+	physicalSectorBytes: number | null,
+	trimEnabled: boolean | null,
+	/**  `None` when the driver reports Unknown. */
+	writeCacheEnabled: boolean | null,
+	volumes: DiskVolume[],
+	tempWarningC: number | null,
+	tempCriticalC: number | null,
+	/**  NVMe only. */
+	nvmeLog: NvmeHealthLog | null,
+	/**  Status of the SATA SMART attribute table. */
+	smartStatus: SmartStatus,
+	smartAttributes: SmartAttribute[],
+};
+
 export type DiskSpecs = {
 	model: string | null,
 	sizeBytes: number | null,
@@ -548,6 +654,15 @@ export type DiskSpecs = {
 	/**  NVMe, SATA, USB, SAS, RAID, SCSI, SD, MMC or Virtual. */
 	busType: string | null,
 	firmware: string | null,
+};
+
+/**  One volume that lives (at least partly) on a disk. */
+export type DiskVolume = {
+	/**  Drive letters / folders such as `C:\`. */
+	mountPoints: string[],
+	label: string | null,
+	fileSystem: string | null,
+	sizeBytes: number | null,
 };
 
 /**  A refresh-rate change waiting for the user's "keep it" answer before it is put back. */
@@ -648,6 +763,33 @@ export type GpuInfo = {
 	driverDate: string | null,
 };
 
+/**
+ *  Live sensor readings of one hardware GPU for the GPU detail view. Every value is `None` when the driver or the
+ *  vendor library doesn't report it, never 0 for "unknown". A fan at 0 RPM / 0 % is a real reading when the source
+ *  signals support (NVML success, ADL `supported`, IGCL `bSupported`).
+ */
+export type GpuSensors = {
+	/**  DXGI adapter description. */
+	name: string | null,
+	/**  PCI ids as in `GpuSpecs`, for matching. */
+	vendorId: number | null,
+	deviceId: number | null,
+	subsysId: number | null,
+	pciBus: number | null,
+	pciDevice: number | null,
+	pciFunction: number | null,
+	/**  GPU (edge) temperature in °C: Windows kernel perf data, else the vendor library. */
+	tempC: number | null,
+	/**  Only a vendor-documented hot-spot / junction sensor, otherwise `None`; never the edge temperature. */
+	hotspotC: number | null,
+	/**  Board or package power in watts. */
+	powerW: number | null,
+	fanRpm: number | null,
+	fanPct: number | null,
+	/**  Core voltage in millivolts. */
+	voltageMv: number | null,
+};
+
 export type GpuSpecs = {
 	name: string | null,
 	vendor: string | null,
@@ -720,6 +862,18 @@ export type InstallDrive = {
 export type InstallEdition = 
 /**  Setup shows its own product key and edition screens. */
 "ask" | "home" | "pro";
+
+/**  Intel package power limits (MSR_PKG_POWER_LIMIT). */
+export type IntelPowerLimits = {
+	pl1W: number | null,
+	pl2W: number | null,
+	pl1Enabled: boolean,
+	pl2Enabled: boolean,
+	pl1WindowS: number | null,
+	pl2WindowS: number | null,
+	/**  The limits are locked until the next reset. */
+	locked: boolean,
+};
 
 /**  One requested change. `value` `None` removes the value (the Windows default). */
 export type InterruptChange = {
@@ -921,6 +1075,15 @@ export type McpStatus = {
 	persisted: boolean,
 };
 
+/**  Readings for the Memory detail view. */
+export type MemoryDetails = {
+	/**  Every memory slot the firmware describes, in table order, empty ones included. */
+	slots: MemorySlot[],
+	/**  Whether the DDR5 module temperature sensors could be read. */
+	sensorStatus: SensorAccess,
+	moduleTemps: ModuleTemp[],
+};
+
 /**  No serial number on purpose: the copy-as-text output is meant to be shareable. */
 export type MemoryModule = {
 	locator: string | null,
@@ -939,6 +1102,15 @@ export type MemoryModule = {
 	configuredVoltageMv: number | null,
 };
 
+export type MemorySlot = {
+	locator: string | null,
+	bankLocator: string | null,
+	populated: boolean,
+	sizeBytes: number | null,
+	totalWidthBits: number | null,
+	dataWidthBits: number | null,
+};
+
 export type MemorySpecs = {
 	installedBytes: number | null,
 	usableBytes: number | null,
@@ -948,6 +1120,15 @@ export type MemorySpecs = {
 	slotsTotal: number | null,
 	slotsUsed: number,
 	modules: MemoryModule[],
+};
+
+/**
+ *  Temperature of one DDR5 module. There is no read-only link between a module's SMBus address and a slot,
+ *  so the address is reported as is.
+ */
+export type ModuleTemp = {
+	smbusAddress: number,
+	tempC: number | null,
 };
 
 export type NetAdapter = {
@@ -1034,6 +1215,41 @@ export type NodeKind = "directory" | "file" |
 "cloudFolder" | 
 /**  A folder that couldn't be listed (access denied, vanished, partial listing). */
 "unreadable";
+
+/**  The full NVMe SMART / Health Information log (log page 02h). */
+export type NvmeHealthLog = {
+	criticalWarning: number,
+	/**  Kelvin - 273; `None` when the raw value is 0. */
+	compositeTempC: number | null,
+	availableSparePct: number,
+	spareThresholdPct: number,
+	percentageUsed: number,
+	/**  Raw units (1 unit = 512 000 bytes), saturating. */
+	dataUnitsRead: number,
+	dataUnitsWritten: number,
+	hostReadCommands: number,
+	hostWriteCommands: number,
+	controllerBusyMinutes: number,
+	powerCycles: number,
+	powerOnHours: number,
+	unsafeShutdowns: number,
+	mediaErrors: number,
+	errorLogEntries: number,
+	warningTempMinutes: number,
+	criticalTempMinutes: number,
+	/**  Only sensors whose raw value is not 0. */
+	tempSensors: NvmeTempSensor[],
+	thermalTransitions1: number,
+	thermalTransitions2: number,
+	thermalTime1S: number,
+	thermalTime2S: number,
+};
+
+export type NvmeTempSensor = {
+	/**  1..=8. */
+	index: number,
+	tempC: number,
+};
 
 export type OsInfo = {
 	caption: string | null,
@@ -1260,6 +1476,9 @@ export type SecurityStatus = {
 	hardwareFix: HardwareFix | null,
 };
 
+/**  Whether an elevated-only reading could be taken. */
+export type SensorAccess = "ok" | "notElevated" | "pawnIoMissing" | "unsupported" | "busy" | "failed";
+
 export type ServiceAction = "start" | "stop" | "restart";
 
 export type ServiceInfo = {
@@ -1354,6 +1573,52 @@ export type SignatureStatus =
 "packaged" | 
 /**  Couldn't be checked (path unreadable, file gone, API error). */
 "unknown";
+
+/**  One ATA SMART attribute. */
+export type SmartAttribute = {
+	id: number,
+	/**  English name of a well-known id; `None` if unknown. */
+	name: string | null,
+	/**  Flags bit 0. */
+	preFail: boolean,
+	flags: number,
+	current: number,
+	worst: number,
+	/**  `None` if thresholds are unavailable or the id is missing there. */
+	threshold: number | null,
+	/**  48-bit little-endian raw value. */
+	raw: number,
+};
+
+export type SmartStatus = "ok" | "needsAdmin" | "notReported" | 
+/**  NVMe and other buses: no ATA SMART table. */
+"notApplicable" | "failed";
+
+/**  AMD SMU power-management table readings. Non-finite or implausible values are `None`. */
+export type SmuReadings = {
+	pptLimitW: number | null,
+	pptW: number | null,
+	tdcLimitA: number | null,
+	tdcA: number | null,
+	edcLimitA: number | null,
+	edcA: number | null,
+	thmLimitC: number | null,
+	thmC: number | null,
+	socPowerW: number | null,
+	vddVidV: number | null,
+	vddcrVddV: number | null,
+	vddcrSocV: number | null,
+	vddMiscV: number | null,
+	cldoVddpV: number | null,
+	vddgIodV: number | null,
+	vddgCcdV: number | null,
+	fclkMhz: number | null,
+	uclkMhz: number | null,
+	mclkMhz: number | null,
+	iodHotspotC: number | null,
+	/**  Core-complex L3 temperatures (only the ones that report), CCD 1 first. */
+	ccdL3TempsC: (number | null)[],
+};
 
 /**  The four start types the Services page may set. */
 export type StartTypeChoice = "automatic" | "automaticDelayed" | "manual" | "disabled";

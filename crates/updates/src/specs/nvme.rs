@@ -159,7 +159,7 @@ pub(crate) fn payload(out: &[u8], returned: usize) -> Option<&[u8]> {
 }
 
 /// Closes the handle on drop.
-struct Handle(HANDLE);
+pub(crate) struct Handle(pub(crate) HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -179,9 +179,16 @@ fn fail_from(what: &str, e: &windows::core::Error) -> QueryError {
     if code == ERROR_ACCESS_DENIED { QueryError::AccessDenied } else { QueryError::Failed(format!("{what} failed (error {code})")) }
 }
 
-fn open(disk_number: u32, access: u32) -> Result<Handle, QueryError> {
-    let path = core_types::wide(format!(r"\\.\PhysicalDrive{disk_number}"));
-    // SAFETY: `path` is NUL-terminated and outlives the call.
+pub(crate) fn open(disk_number: u32, access: u32) -> Result<Handle, QueryError> {
+    open_path(&core_types::wide(format!(r"\\.\PhysicalDrive{disk_number}")), access)
+}
+
+/// Opens a NUL-terminated UTF-16 device path with the given desired access (shared read/write).
+pub(crate) fn open_path(path: &[u16], access: u32) -> Result<Handle, QueryError> {
+    if path.last() != Some(&0) {
+        return Err(QueryError::Failed("path is not NUL-terminated".to_owned()));
+    }
+    // SAFETY: `path` is NUL-terminated (checked above) and outlives the call.
     let h = unsafe {
         CreateFileW(
             PCWSTR(path.as_ptr()),
@@ -199,6 +206,18 @@ fn open(disk_number: u32, access: u32) -> Result<Handle, QueryError> {
 
 /// Sends one NVMe protocol-specific query and returns a copy of the payload.
 fn run_query(h: &Handle, property_id: i32, data_type: i32, request_value: u32, payload_len: usize) -> Result<Vec<u8>, QueryError> {
+    run_protocol_query(h, ProtocolTypeNvme.0, property_id, data_type, request_value, payload_len)
+}
+
+/// Sends one protocol-specific storage property query (`ProtocolType*`) and returns a copy of the payload.
+pub(crate) fn run_protocol_query(
+    h: &Handle,
+    protocol_type: i32,
+    property_id: i32,
+    data_type: i32,
+    request_value: u32,
+    payload_len: usize,
+) -> Result<Vec<u8>, QueryError> {
     let total = HEADER_LEN + SPECIFIC_LEN + payload_len;
     // 8-byte aligned storage, viewed as bytes.
     let mut storage = vec![0u64; total.div_ceil(8)];
@@ -207,7 +226,7 @@ fn run_query(h: &Handle, property_id: i32, data_type: i32, request_value: u32, p
     let mut put = |at: usize, v: u32| buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
     put(0, property_id as u32);
     put(4, PropertyStandardQuery.0 as u32);
-    put(8, ProtocolTypeNvme.0 as u32);
+    put(8, protocol_type as u32);
     put(12, data_type as u32);
     put(16, request_value);
     put(20, 0);
@@ -234,24 +253,26 @@ fn run_query(h: &Handle, property_id: i32, data_type: i32, request_value: u32, p
     payload_checked(out, returned as usize).map(<[u8]>::to_vec).map_err(QueryError::Failed)
 }
 
+fn identify_raw(h: &Handle) -> Result<Vec<u8>, QueryError> {
+    run_query(h, StorageAdapterProtocolSpecificProperty.0, NVMeDataTypeIdentify.0, NVME_IDENTIFY_CNS_CONTROLLER, IDENTIFY_LEN)
+}
+
 fn identify_query(h: &Handle) -> Result<NvmeIdentify, QueryError> {
-    let p = run_query(
-        h,
-        StorageAdapterProtocolSpecificProperty.0,
-        NVMeDataTypeIdentify.0,
-        NVME_IDENTIFY_CNS_CONTROLLER,
-        IDENTIFY_LEN,
-    )?;
+    let p = identify_raw(h)?;
     parse_identify(&p).ok_or_else(|| QueryError::Failed(format!("identify payload too short ({} bytes)", p.len())))
 }
 
-fn health_query(h: &Handle) -> Result<NvmeHealth, QueryError> {
+fn health_raw(h: &Handle) -> Result<Vec<u8>, QueryError> {
     let run = |prop: i32| run_query(h, prop, NVMeDataTypeLogPage.0, NVME_LOG_PAGE_HEALTH_INFO, HEALTH_LEN);
-    let p = match run(StorageDeviceProtocolSpecificProperty.0) {
-        Ok(p) => p,
-        Err(QueryError::AccessDenied) => return Err(QueryError::AccessDenied),
-        Err(_) => run(StorageAdapterProtocolSpecificProperty.0)?,
-    };
+    match run(StorageDeviceProtocolSpecificProperty.0) {
+        Ok(p) => Ok(p),
+        Err(QueryError::AccessDenied) => Err(QueryError::AccessDenied),
+        Err(_) => run(StorageAdapterProtocolSpecificProperty.0),
+    }
+}
+
+fn health_query(h: &Handle) -> Result<NvmeHealth, QueryError> {
+    let p = health_raw(h)?;
     parse_health(&p).ok_or_else(|| QueryError::Failed(format!("health payload too short ({} bytes)", p.len())))
 }
 
@@ -299,6 +320,33 @@ pub(crate) fn query(disk_number: u32) -> NvmeResult {
     }
 }
 
+/// The raw 4096-byte Identify Controller data and 512-byte SMART / Health log of one drive; each is `None`
+/// when it could not be read.
+#[derive(Debug, Default)]
+pub(crate) struct NvmeRaw {
+    pub identify: Option<Vec<u8>>,
+    pub health: Option<Vec<u8>>,
+}
+
+/// Reads the raw Identify Controller and health log payloads of `\\.\PhysicalDrive{disk_number}`. Tries desired
+/// access 0, then GENERIC_READ; keeps the first success of each. Read-only query IOCTLs only.
+pub(crate) fn read_raw(disk_number: u32) -> NvmeRaw {
+    let mut out = NvmeRaw::default();
+    for desired in [0, GENERIC_READ.0] {
+        let Ok(h) = open(disk_number, desired) else { continue };
+        if out.identify.is_none() {
+            out.identify = identify_raw(&h).ok();
+        }
+        if out.health.is_none() {
+            out.health = health_raw(&h).ok();
+        }
+        if out.identify.is_some() && out.health.is_some() {
+            break;
+        }
+    }
+    out
+}
+
 /// Disk numbers with a probe worker that has not returned yet. A hung drive keeps its worker (and thread)
 /// alive; later refreshes see the number here and skip that disk instead of piling up more threads.
 static IN_FLIGHT: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
@@ -321,24 +369,32 @@ fn both_failed(e: &QueryError) -> NvmeResult {
 }
 
 /// Runs `f` on a worker thread and gives up after `timeout`. Never more than one live worker per disk number;
-/// the worker is never joined, so a hung IOCTL cannot block the caller.
-fn run_bounded<F: FnOnce() -> NvmeResult + Send + 'static>(disk_number: u32, timeout: Duration, f: F) -> NvmeResult {
+/// the worker is never joined, so a hung IOCTL cannot block the caller. A skipped or abandoned run is
+/// `TimedOut`, a panic or a failed thread start is `Failed`.
+pub(crate) fn run_bounded_with<T: Send + 'static, F: FnOnce() -> T + Send + 'static>(
+    disk_number: u32,
+    timeout: Duration,
+    f: F,
+) -> Result<T, QueryError> {
     if !in_flight().insert(disk_number) {
-        return both_failed(&QueryError::TimedOut);
+        return Err(QueryError::TimedOut);
     }
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("nvme-probe".to_owned()).spawn(move || {
         let _guard = InFlightGuard(disk_number);
-        let result = catch_unwind(AssertUnwindSafe(f))
-            .unwrap_or_else(|_| both_failed(&QueryError::Failed("probe panicked".to_owned())));
+        let result = catch_unwind(AssertUnwindSafe(f)).map_err(|_| QueryError::Failed("probe panicked".to_owned()));
         // The caller may have stopped waiting.
         let _ = tx.send(result);
     });
     if let Err(e) = spawned {
         in_flight().remove(&disk_number);
-        return both_failed(&QueryError::Failed(format!("couldn't start the probe thread: {e}")));
+        return Err(QueryError::Failed(format!("couldn't start the probe thread: {e}")));
     }
-    rx.recv_timeout(timeout).unwrap_or_else(|_| both_failed(&QueryError::TimedOut))
+    rx.recv_timeout(timeout).unwrap_or(Err(QueryError::TimedOut))
+}
+
+fn run_bounded<F: FnOnce() -> NvmeResult + Send + 'static>(disk_number: u32, timeout: Duration, f: F) -> NvmeResult {
+    run_bounded_with(disk_number, timeout, f).unwrap_or_else(|e| both_failed(&e))
 }
 
 /// `query` on a worker thread, abandoned after `timeout`. Never more than one live worker per disk number.

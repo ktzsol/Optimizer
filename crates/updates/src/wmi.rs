@@ -7,7 +7,8 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
     RPC_C_IMP_LEVEL_IMPERSONATE,
 };
-use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_BSTR, VT_I2, VT_I4, VT_UI1, VT_UI2, VT_UI4};
+use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
+use windows::Win32::System::Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I2, VT_I4, VT_UI1, VT_UI2, VT_UI4};
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
     WBEM_GENERIC_FLAG_TYPE, WBEM_S_TIMEDOUT, WbemLocator,
@@ -25,6 +26,8 @@ pub(crate) enum Val {
     Str(String),
     Int(i64),
     Bool(bool),
+    /// A byte array (`VT_ARRAY | VT_UI1`); every accessor except `bytes` returns `None` for it.
+    Bytes(Vec<u8>),
     Null,
 }
 
@@ -34,7 +37,7 @@ impl Val {
         let s = match self {
             Val::Str(s) => s,
             Val::Int(i) => i.to_string(),
-            Val::Bool(_) | Val::Null => return None,
+            Val::Bool(_) | Val::Bytes(_) | Val::Null => return None,
         };
         let t = s.trim();
         (!t.is_empty()).then(|| t.to_owned())
@@ -44,7 +47,7 @@ impl Val {
         match self {
             Val::Int(i) => u32::try_from(i).ok(),
             Val::Str(s) => s.trim().parse().ok(),
-            Val::Bool(_) | Val::Null => None,
+            Val::Bool(_) | Val::Bytes(_) | Val::Null => None,
         }
     }
 
@@ -52,7 +55,7 @@ impl Val {
         match self {
             Val::Int(i) => u64::try_from(i).ok(),
             Val::Str(s) => s.trim().parse().ok(),
-            Val::Bool(_) | Val::Null => None,
+            Val::Bool(_) | Val::Bytes(_) | Val::Null => None,
         }
     }
 
@@ -60,7 +63,17 @@ impl Val {
         match self {
             Val::Bool(b) => Some(b),
             Val::Int(i) => Some(i != 0),
-            Val::Str(_) | Val::Null => None,
+            Val::Str(_) | Val::Bytes(_) | Val::Null => None,
+        }
+    }
+}
+
+impl Val {
+    /// The bytes of a `VT_ARRAY | VT_UI1` property.
+    pub(crate) fn bytes(self) -> Option<Vec<u8>> {
+        match self {
+            Val::Bytes(b) => Some(b),
+            Val::Str(_) | Val::Int(_) | Val::Bool(_) | Val::Null => None,
         }
     }
 }
@@ -173,9 +186,31 @@ fn read_prop(object: &IWbemClassObject, name: &[u16]) -> Val {
             VT_UI2 => Val::Int(i64::from(data.uiVal)),
             VT_UI1 => Val::Int(i64::from(data.bVal)),
             VT_BOOL => Val::Bool(data.boolVal.0 != 0),
-            // Arrays, nulls and everything else: not needed by the inventory.
+            t if t == VARENUM(VT_ARRAY.0 | VT_UI1.0) => read_byte_array(data.parray).map_or(Val::Null, Val::Bytes),
+            // Other arrays, nulls and everything else: not needed by the inventory.
             _ => Val::Null,
         }
+    }
+}
+
+/// Copies a one-dimensional `SAFEARRAY` of bytes.
+///
+/// # Safety
+/// `psa` must be null or a live one-dimensional array of `VT_UI1` elements.
+unsafe fn read_byte_array(psa: *mut windows::Win32::System::Com::SAFEARRAY) -> Option<Vec<u8>> {
+    if psa.is_null() {
+        return None;
+    }
+    // SAFETY: per the function contract; the array is unlocked again before returning.
+    unsafe {
+        let lower = SafeArrayGetLBound(psa, 1).ok()?;
+        let upper = SafeArrayGetUBound(psa, 1).ok()?;
+        let len = usize::try_from(i64::from(upper) - i64::from(lower) + 1).ok()?;
+        let mut data: *mut std::ffi::c_void = std::ptr::null_mut();
+        SafeArrayAccessData(psa, &mut data).ok()?;
+        let out = (!data.is_null()).then(|| std::slice::from_raw_parts(data.cast::<u8>(), len).to_vec());
+        let _ = SafeArrayUnaccessData(psa);
+        out
     }
 }
 
@@ -187,6 +222,17 @@ mod tests {
     fn cell_is_null_out_of_range() {
         assert_eq!(cell(&[Val::Int(1)], 0), Val::Int(1));
         assert_eq!(cell(&[Val::Int(1)], 3), Val::Null);
+    }
+
+    #[test]
+    fn bytes_only_through_bytes() {
+        let v = Val::Bytes(vec![1, 2, 3]);
+        assert_eq!(v.clone().string(), None);
+        assert_eq!(v.clone().u32(), None);
+        assert_eq!(v.clone().u64(), None);
+        assert_eq!(v.clone().bool(), None);
+        assert_eq!(v.bytes(), Some(vec![1, 2, 3]));
+        assert_eq!(Val::Int(1).bytes(), None);
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 mod cleanup;
 mod error;
 mod hint;
+mod hwdetail;
 mod install_media;
 mod interrupts;
 mod mcp;
@@ -48,6 +49,7 @@ pub use cleanup::{
 };
 pub use error::AppError;
 pub use hint::TradeoffHint;
+pub use hwdetail::*;
 pub use install_media::{
     AnswerFileOptions, AnswerFileState, AnswerFileWritten, InstallDrive, InstallEdition, LocaleChoice, LocaleOptions, OwnInstaller, PrivacyLevel,
 };

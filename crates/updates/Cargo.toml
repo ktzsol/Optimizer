@@ -22,6 +22,8 @@ sha2 = "0.11"
 # Needed because `#[implement]` expands to paths rooted at `windows_core`.
 windows-core = "0.62"
 windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -30,6 +32,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Registry",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
