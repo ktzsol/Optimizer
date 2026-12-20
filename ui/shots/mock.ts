@@ -11,7 +11,7 @@
 //              as for elevated=0 (which implies notElevated when sensors is not given)
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
-// Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
+// Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm
 //   | css:<rule> (adds one CSS rule to the page, e.g. css:.sec-perf>.sec-tip{display:flex} to show a :hover-only tooltip; the rule may not contain ';')
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
 // and, on a failed step, data-shots-error.
@@ -44,6 +44,7 @@ import type {
   NodeChildren,
   NetworkStatus,
   PingResponse,
+  PresetPlan,
   ProcessInfo,
   RecycleOutcome,
   ScanProgress,
@@ -61,6 +62,7 @@ import type {
   SystemLoad,
   SystemSpecs,
   TweakInfo,
+  TweakOpInfo,
   TreeNode,
   TweakList,
   TweakPlan,
@@ -557,6 +559,38 @@ const SECURITY_STATUS: SecurityStatus[] = GUIDE_TITLES.map(([id]) => ({
   hardwareFix: id === "cpu_mitigations" ? { level: "full", summary: "Fixed in silicon." } : null,
 }));
 
+const OP_PATHS = [
+  "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager\\SubscribedContent-338388Enabled",
+  "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection\\AllowTelemetry",
+  "HKCU\\System\\GameConfigStore\\GameDVR_FSEBehaviorMode",
+  "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters\\EnablePrefetcher",
+];
+
+/** One or two registry settings per tweak; applied tweaks changed by this app keep the value they replaced. */
+function tweakOps(i: number, applied: boolean, saved: boolean): TweakOpInfo[] {
+  const op = (path: string, n: number): TweakOpInfo => ({
+    kind: "registry",
+    targetLabel: path,
+    current: applied ? "0" : "1",
+    applied: "0",
+    windowsDefault: "1",
+    savedOriginal: saved ? "1" : null,
+    matches: applied,
+    present: true,
+    needsAdmin: path.startsWith("HKLM"),
+    perUser: path.startsWith("HKCU"),
+    error: i === 13 && n === 1 ? "Access is denied." : null,
+  });
+  const two = i % 4 === 1 || i === 12;
+  const paths = two ? [OP_PATHS[i % OP_PATHS.length], OP_PATHS[(i + 1) % OP_PATHS.length]] : [OP_PATHS[i % OP_PATHS.length]];
+  const ops = paths.map((path, n) => op(path, n));
+  // One setting that exists on this PC only after a feature is installed.
+  if (i === 5) ops[1] = { ...ops[1], present: false, current: "", applied: "", windowsDefault: "" };
+  // Mixed: only the second setting has a saved original, so the row's button says "Revert".
+  if (i === 12) ops[0] = { ...ops[0], savedOriginal: null };
+  return ops;
+}
+
 function buildTweaks(): TweakInfo[] {
   const cats = ["privacy", "ui", "performance", "gaming", "apps", "updates", "features", "network"] as const;
   const out: TweakInfo[] = [];
@@ -564,29 +598,34 @@ function buildTweaks(): TweakInfo[] {
     const status = i % 3 === 0 ? "applied" : "notApplied";
     const partial = i === 7;
     const na = i === 39;
+    // Tweak 9 was set outside this app: its row offers "Restore Windows default" in the open details.
+    const outside = i === 9;
+    const changed = status === "applied" && !outside;
+    // A standard user cannot change every fourth tweak.
+    const blocked = !ELEVATED && i % 4 === 1 ? "Needs administrator rights." : null;
     out.push({
       id: `tweak.t${String(i).padStart(2, "0")}`,
       category: cats[i % cats.length],
       title: `Sample tweak ${i + 1}`,
       effect: "Changes one Windows setting.",
-      risk: i % 5 === 0 ? "moderate" : "safe",
-      tradeoff: null,
-      note: null,
-      restart: "none",
-      source: "documented",
+      risk: i % 5 === 0 ? "moderate" : i === 14 ? "advanced" : "safe",
+      tradeoff: i === 5 ? { text: "Windows stops suggesting related apps and settings in Start." } : null,
+      note: i === 4 ? "Takes effect for apps started after the change." : null,
+      restart: i === 2 ? "explorer" : i === 8 ? "reboot" : i === 14 ? "signOut" : "none",
+      source: i % 6 === 5 ? "community" : "documented",
       status: na ? "notApplicable" : partial ? "partial" : status,
       notApplicableReason: na ? "Needs a newer Windows build." : null,
-      changedByApp: status === "applied",
-      drifted: false,
-      setOutside: false,
-      policyOverride: null,
-      applyBlocked: null,
-      revertBlocked: null,
-      defaultDiffers: false,
-      restoredDefault: false,
-      setsPolicy: false,
-      conflictsWith: [],
-      ops: [],
+      changedByApp: changed,
+      drifted: i === 12,
+      setOutside: outside,
+      policyOverride: i === 11 ? "AllowTelemetry = 3" : null,
+      applyBlocked: blocked,
+      revertBlocked: blocked,
+      defaultDiffers: outside,
+      restoredDefault: i === 20,
+      setsPolicy: i === 10,
+      conflictsWith: i === 21 ? ["tweak.t22"] : i === 22 ? ["tweak.t21"] : [],
+      ops: tweakOps(i, status === "applied" && !na, changed && i !== 18),
     });
   }
   return out;
@@ -1352,21 +1391,21 @@ const SETUP_OVERVIEW: SetupOverview = {
       name: "Gaming",
       description: "Turns off background features that cost frame time. Nothing a game needs is removed.",
       notes: ["Game DVR recording stops working.", "Background app activity is reduced."],
-      tweakIds: ["game_dvr_off", "power_throttling_off"],
+      tweakIds: ["tweak.t01", "tweak.t03", "tweak.t04", "tweak.t05", "tweak.t13", "tweak.t39"],
     },
     {
       id: "privacy",
       name: "Privacy",
       description: "Reduces telemetry and advertising features that send data to Microsoft.",
       notes: ["Some personalised suggestions disappear."],
-      tweakIds: ["telemetry_min", "ad_id_off"],
+      tweakIds: ["tweak.t02", "tweak.t06", "tweak.t10", "tweak.t11", "tweak.t40"],
     },
     {
       id: "minimal",
       name: "Minimal",
       description: "Only the safest changes: nothing that affects how Windows behaves day to day.",
       notes: [],
-      tweakIds: ["ad_id_off"],
+      tweakIds: ["tweak.t00", "tweak.t03"],
     },
   ],
   tools: [
@@ -1709,6 +1748,130 @@ function securityRun(): TweakRunResult {
   };
 }
 
+// ---- Tweaks page: plans, runs and the preset flow ----
+
+type TweakChangeArg = { id: string; action: "apply" | "revert" };
+/** Plans handed out for the Tweaks page and the presets, by plan id (the Security plan is not kept: it has its own run). */
+const PLANS = new Map<string, TweakPlan>();
+const PRESET_PLAN_IDS = new Set<string>();
+let planSeq = 0;
+
+function tweakPlan(changes: TweakChangeArg[]): TweakPlan {
+  if (changes.length === 1 && changes[0].id.startsWith("security.")) return securityPlan(changes);
+  const items = changes.map((c) => {
+    const t = TWEAKS.tweaks.find((x) => x.id === c.id);
+    const skipReason = !t
+      ? "Not available on this PC."
+      : c.action === "apply" && t.status === "applied"
+        ? "Already applied."
+        : c.action === "revert" && !t.changedByApp && !t.defaultDiffers
+          ? "Nothing to revert."
+          : null;
+    return {
+      id: c.id,
+      title: t?.title ?? c.id,
+      action: c.action,
+      ops:
+        skipReason || !t
+          ? []
+          : t.ops
+              .filter((o) => o.present)
+              .map((o) => ({ targetLabel: o.targetLabel, from: o.current, to: c.action === "apply" ? o.applied : (o.savedOriginal ?? o.windowsDefault) })),
+      tradeoff: c.action === "apply" ? (t?.tradeoff ?? null) : null,
+      restart: t?.restart ?? "none",
+      revertSource: c.action === "revert" ? (t?.changedByApp ? ("savedOriginal" as const) : ("windowsDefault" as const)) : null,
+      skipReason,
+    };
+  });
+  const run = items.filter((i) => i.skipReason === null);
+  const plan: TweakPlan = {
+    planId: `plan-${++planSeq}`,
+    items,
+    restart: {
+      explorer: run.some((i) => i.restart === "explorer"),
+      signOut: run.some((i) => i.restart === "signOut"),
+      reboot: run.some((i) => i.restart === "reboot"),
+    },
+    expiresAt: BASE_TIME + 600,
+    restorePointAvailable: ELEVATED && run.length > 0,
+  };
+  PLANS.set(plan.planId, plan);
+  return plan;
+}
+
+/** Runs a kept plan: the fixture changes (so the reloaded list agrees with the results) and every result is a fresh object. */
+function runTweakPlan(planId: string, restorePoint: boolean): TweakRunResult {
+  const plan = PLANS.get(planId);
+  if (!plan) return securityRun();
+  const items = plan.items.map((i) => {
+    if (i.skipReason !== null) return { id: i.id, action: i.action, ok: true, skipped: true, message: i.skipReason, note: null };
+    // One tweak always fails, to show a failed row.
+    if (i.id === "tweak.t31") return { id: i.id, action: i.action, ok: false, skipped: false, message: "The registry key is locked by another program.", note: null };
+    const t = TWEAKS.tweaks.find((x) => x.id === i.id);
+    if (t) {
+      const apply = i.action === "apply";
+      t.status = apply ? "applied" : "notApplied";
+      t.changedByApp = apply;
+      t.setOutside = false;
+      t.defaultDiffers = false;
+      t.ops = t.ops.map((o) => ({
+        ...o,
+        current: apply ? o.applied : (o.savedOriginal ?? o.windowsDefault),
+        matches: apply,
+        savedOriginal: apply ? o.current : null,
+      }));
+    }
+    return { id: i.id, action: i.action, ok: true, skipped: false, message: null, note: i.restart === "signOut" ? "Some apps show the change only after you sign out." : null };
+  });
+  const ran = items.some((i) => !i.skipped);
+  return {
+    items,
+    restart: plan.restart,
+    restorePoint: restorePoint && ran ? { ok: true, message: "Restore point created." } : null,
+    backupFile: ran ? "C:\\Users\\Alex\\AppData\\Local\\Optimizer\\backups\\tweaks-20260314-103000.reg" : null,
+    explorerRestarted: false,
+    explorerRestartError: null,
+    displayConfirm: null,
+  };
+}
+
+/** What a preset would change now: tweaks already applied, not applicable or unknown are skipped; none left = no plan. */
+function presetPlan(profileId: string): PresetPlan {
+  const ids = SETUP_OVERVIEW.profiles.find((p) => p.id === profileId)?.tweakIds ?? [];
+  const todo: string[] = [];
+  const skipped: string[] = [];
+  for (const id of ids) {
+    const t = TWEAKS.tweaks.find((x) => x.id === id);
+    (t && t.status !== "applied" && t.status !== "notApplicable" ? todo : skipped).push(id);
+  }
+  if (todo.length === 0) return { profileId, plan: null, skipped };
+  const plan = tweakPlan(todo.map((id) => ({ id, action: "apply" as const })));
+  PRESET_PLAN_IDS.add(plan.planId);
+  return { profileId, plan, skipped };
+}
+
+// ---- Events the mocked backend emits (the app's `listen` handlers are recorded here) ----
+
+const LISTENERS = new Map<number, { event: string; handler: number }>();
+
+function emitEvent(event: string, payload: unknown) {
+  for (const l of LISTENERS.values()) if (l.event === event) callbacks.get(l.handler)?.({ event, id: 0, payload });
+}
+
+/** A preset run is slow on purpose, so a shot can catch its progress; `fast=<n>` shortens it for the shot of the result. */
+function applyTweakPlanMock(args: Record<string, unknown> | undefined): unknown {
+  const planId = String(args?.planId);
+  const result = runTweakPlan(planId, args?.restorePoint === true);
+  if (!PRESET_PLAN_IDS.has(planId)) return result;
+  const plan = PLANS.get(planId);
+  return new Promise((resolve) => {
+    realSetTimeout(() => {
+      if (plan) emitEvent("tweak-progress", { stage: "item", planId, index: 1, total: plan.items.length, id: plan.items[1]?.id ?? plan.items[0].id });
+    }, 60);
+    realSetTimeout(() => resolve(result), 4000 / FAST);
+  });
+}
+
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 
 const LEGAL_TEXT = buildLegalText();
@@ -1727,7 +1890,8 @@ const HANDLERS: Record<string, Handler> = {
   security_guide: () => SECURITY_GUIDE,
   security_status: () => SECURITY_STATUS,
   list_drives: () => DRIVES,
-  list_tweaks: () => TWEAKS,
+  // A copy, so React sees a new list after a run changed the fixture.
+  list_tweaks: () => ({ ...TWEAKS, tweaks: TWEAKS.tweaks.map((t) => ({ ...t, ops: t.ops.map((o) => ({ ...o })) })) }),
   recent_cleanups: () => CLEANUPS,
   recent_startup_changes: () => STARTUP_CHANGES,
   tweak_history: () => TWEAK_HISTORY,
@@ -1773,8 +1937,15 @@ const HANDLERS: Record<string, Handler> = {
   legal_doc: () => LEGAL_TEXT,
   list_interrupt_devices: () => INTERRUPTS,
   ethernet_settings: () => ETHERNET_SETTINGS,
-  plan_tweaks: (a) => securityPlan((a?.changes as { id: string; action: "apply" | "revert" }[] | undefined) ?? []),
-  apply_tweak_plan: () => securityRun(),
+  plan_tweaks: (a) => tweakPlan((a?.changes as TweakChangeArg[] | undefined) ?? []),
+  plan_revert_all_tweaks: () =>
+    tweakPlan(TWEAKS.tweaks.filter((t) => t.changedByApp).map((t) => ({ id: t.id, action: "revert" as const }))),
+  apply_tweak_plan: (a) => applyTweakPlanMock(a),
+  restart_explorer: () => null,
+  restart_pc: () => null,
+  reveal_tweak_backup: () => null,
+  keep_display_mode: () => true,
+  revert_display_mode: () => true,
   usb_watch_active: () => true,
   list_services: (): ServicesList => ({ services: SERVICES, elevated: ELEVATED }),
   get_setup_overview: () => SETUP_OVERVIEW,
@@ -1795,10 +1966,17 @@ const HANDLERS: Record<string, Handler> = {
     return { ...MCP_STATUS };
   },
   mcp_regenerate_token: () => ({ ...MCP_STATUS }),
-  plan_preset: (a) => ({ profileId: a?.profileId, plan: null, skipped: [] }),
+  plan_preset: (a) => presetPlan(String(a?.profileId)),
   // Event plugin.
-  "plugin:event|listen": () => ++eventId,
-  "plugin:event|unlisten": () => null,
+  "plugin:event|listen": (a) => {
+    const id = ++eventId;
+    LISTENERS.set(id, { event: String(a?.event), handler: Number(a?.handler) });
+    return id;
+  },
+  "plugin:event|unlisten": (a) => {
+    LISTENERS.delete(Number(a?.eventId));
+    return null;
+  },
 };
 
 let eventId = 1000;
@@ -1979,6 +2157,12 @@ async function runStep(step: string): Promise<void> {
       const style = document.createElement("style");
       style.textContent = rest;
       document.head.appendChild(style);
+      break;
+    }
+    case "emit": {
+      // The refresh-rate question: the backend asks the app to keep or put back a changed rate.
+      if (rest !== "displayConfirm") throw new Error(`unknown emit: ${rest}`);
+      emitEvent("tweak-progress", { stage: "displayConfirm", planId: "plan-display", confirm: { token: 1, seconds: 15, tweakId: "tweak.t02" } });
       break;
     }
     case "wait":

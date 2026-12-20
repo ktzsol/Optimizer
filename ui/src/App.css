@@ -11,49 +11,17 @@
 .preset-progress {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-3);
 }
 
 .preset-progress p {
   margin: 0;
 }
 
-.preset-progress-bar {
-  position: relative;
-  height: 8px;
-  width: 100%;
-  max-width: 100%;
-  border-radius: 4px;
-  background: var(--border);
-  overflow: hidden;
-}
-
-.preset-progress-bar span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: 4px;
-  background: var(--accent);
-  transition: width 0.3s ease;
-}
-
-.preset-progress-bar.indeterminate span {
-  width: 35%;
-  transition: none;
-  animation: install-progress-slide 1.2s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .preset-progress-bar span {
-    transition: none;
-  }
-
-  .preset-progress-bar.indeterminate span {
-    animation: none;
-    width: 100%;
-    opacity: 0.6;
-  }
+.preset-result:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-m);
 }
 
 /* Security: the state tiles (Card-based) and the detail panel. */
@@ -757,41 +725,47 @@ td .button.small + .button.small {
   margin-right: 4px;
 }
 
-.tweak-group h2 {
-  margin: 16px 0 6px;
-  font-size: 15px;
+/* Tweaks rows: Group rows with a checkbox column and a body. */
+.group > .group-row.tweak-row {
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
 }
 
-.tweak-row {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 4px 8px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  margin-bottom: 6px;
+.tweak-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tweak-row.menu {
+  background: var(--hover);
 }
 
 .tweak-row.dim {
   opacity: 0.7;
 }
 
+.tweak-row > .check {
+  flex: none;
+  padding-top: var(--sp-1);
+}
+
 .tweak-body {
+  flex: 1 1 0;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .tweak-body p {
-  margin: 2px 0;
+  margin: var(--sp-1) 0;
 }
 
 .tweak-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin: 4px 0;
+  gap: var(--sp-3);
+  margin: var(--sp-2) 0;
 }
 
 .tweak-chips .chip,
@@ -799,35 +773,158 @@ td .button.small + .button.small {
   margin-left: 0;
 }
 
+.tweak-body .actions {
+  margin: var(--sp-3) 0 0;
+}
+
 .mono {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 12px;
 }
 
-.ops-table th {
-  white-space: normal;
-}
-
-.ops-table td {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.action-bar {
+/* The settings table of an open row wraps its text and never scrolls sideways; narrow rows stack each setting. */
+.tweak-ops {
+  container-type: inline-size;
   min-width: 0;
-  overflow-wrap: anywhere;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 8px 12px;
-  margin: 0 0 12px;
-  background: var(--surface);
+  margin: var(--sp-4) 0 0;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-m);
+  overflow: clip;
 }
 
-.action-bar .actions {
+.ops-table {
+  table-layout: fixed;
+  min-width: 0;
+  font-size: var(--fs-s);
+}
+
+.ops-table th:first-child {
+  width: 32%;
+}
+
+.ops-table th,
+.ops-table td {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.ops-table tbody tr:last-child > td {
+  border-bottom: 0;
+}
+
+@container (max-width: 520px) {
+  .ops-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .ops-table,
+  .ops-table tbody,
+  .ops-table tr {
+    display: block;
+  }
+
+  .ops-table tr {
+    padding: var(--sp-3) 0;
+    border-bottom: 1px solid var(--separator);
+  }
+
+  .ops-table tr:last-child {
+    border-bottom: 0;
+  }
+
+  .ops-table td {
+    display: grid;
+    grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+    gap: var(--sp-4);
+    padding: var(--sp-1) var(--sp-4);
+    border-bottom: 0;
+  }
+
+  .ops-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+  }
+}
+
+/* The page is a scroll page: the bar sticks flush under the tab bar as a square, opaque strip (rows scroll under it), full
+   width of the page area. top: -1px tucks its upper border under the tab bar's own border. */
+.tweaks .action-bar {
+  position: sticky;
+  top: -1px;
+  z-index: var(--z-sticky);
+  min-width: 0;
+  margin: 0 calc(-1 * var(--page-pad-x)) var(--sp-5);
+  padding: var(--sp-4) var(--page-pad-x);
+  background: var(--surface);
+  border: solid var(--border);
+  border-width: 1px 0;
+  overflow-wrap: anywhere;
+}
+
+.tweaks .action-bar .actions {
   margin: 0;
+}
+
+/* Scrolled into view, an element must stop below the sticky bar. */
+.tweaks .dialog,
+.tweaks .tw-results,
+.tweaks .tweak-row {
+  scroll-margin-top: 64px;
+}
+
+.toolbar input.tw-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+/* The category control wraps instead of pushing the page sideways. */
+.tweaks .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.tw-results {
+  margin: 0 0 var(--sp-5);
+}
+
+.tw-history {
+  margin-top: var(--sp-6);
+}
+
+/* An open history list scrolls inside a short region of its own. */
+.tw-journal {
+  max-height: min(240px, 40vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.tw-journal .journal {
+  margin-top: var(--sp-3);
+}
+
+.tw-journal li {
+  overflow-wrap: anywhere;
+}
+
+.display-confirm {
+  position: fixed;
+  right: var(--sp-6);
+  bottom: var(--sp-6);
+  z-index: var(--z-pop);
+  width: 420px;
+  max-width: calc(100vw - 2 * var(--sp-6));
+  box-sizing: border-box;
+}
+
+.display-confirm .dialog {
+  margin: 0;
+  border-color: var(--accent);
 }
 
 .review-list {
@@ -848,13 +945,35 @@ td .button.small + .button.small {
 .preset-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  margin-top: 12px;
+  gap: var(--sp-5);
+  margin-top: var(--sp-5);
 }
 
 .preset-card {
   min-width: 0;
   overflow-wrap: break-word;
+}
+
+.preset-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.preset-card.menu {
+  border-color: var(--accent);
+}
+
+.preset-card .actions {
+  margin: var(--sp-3) 0 0;
+}
+
+/* What a run shows (confirmation, progress, result) sits under the buttons, inside the card. */
+.preset-card .card-body > :is(.dialog, .notice, .preset-result) {
+  margin: var(--sp-5) 0 0;
+}
+
+.preset-result > .notice {
+  margin: 0;
 }
 
 .preset-details {

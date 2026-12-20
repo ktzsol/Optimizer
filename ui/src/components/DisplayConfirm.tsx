@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { AlertDialog } from "./AlertDialog";
+import { Button, Dialog, Notice } from "./ui";
 import { commands, type DisplayConfirm } from "../bindings";
 import { DISPLAY_REVERTED_EVENT, TWEAKS_CHANGED_EVENT, onKeepResult, onReverted, secondsLeft } from "../lib/displayConfirm";
 import { describeError } from "../lib/errors";
@@ -156,14 +156,28 @@ export function DisplayConfirmHost() {
   }
 
   return (
-    <div
-      style={{ position: "fixed", right: 16, bottom: 16, zIndex: 1000, width: 420, maxWidth: "calc(100vw - 32px)", boxSizing: "border-box" }}
-    >
-      <AlertDialog labelledBy="display-confirm-title" describedBy="display-confirm-body" onCancel={alreadyReverted || keptUnsaved ? close : revert} className="notice info">
-        <h2 id="display-confirm-title" style={{ margin: "0 0 8px", fontSize: "1rem" }}>
-          {keptUnsaved ? "Refresh rate kept" : alreadyReverted ? "Refresh rate put back" : "Keep this refresh rate?"}
-        </h2>
-        <p id="display-confirm-body" style={{ margin: "0 0 8px", overflowWrap: "anywhere" }}>
+    <div className="display-confirm">
+      <Dialog
+        title={keptUnsaved ? "Refresh rate kept" : alreadyReverted ? "Refresh rate put back" : "Keep this refresh rate?"}
+        onCancel={alreadyReverted || keptUnsaved ? close : revert}
+        actions={
+          alreadyReverted || keptUnsaved ? (
+            <Button variant="primary" ref={revertRef} onClick={close}>
+              OK
+            </Button>
+          ) : (
+            <>
+              <Button ref={revertRef} disabled={busy || (expired && !stuck)} onClick={revert}>
+                Revert
+              </Button>
+              <Button variant="primary" disabled={busy || expired} onClick={keep}>
+                Keep
+              </Button>
+            </>
+          )
+        }
+      >
+        <p>
           {keptUnsaved
             ? "The new refresh rate stays on for now."
             : alreadyReverted
@@ -175,27 +189,11 @@ export function DisplayConfirmHost() {
             : `Your display goes back to its previous refresh rate in ${left} s.`}
         </p>
         {error && (
-          <p role="alert" className="notice error" style={{ overflowWrap: "anywhere" }}>
+          <Notice tone="error" role="alert">
             {error}
-          </p>
+          </Notice>
         )}
-        <div className="actions" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {alreadyReverted || keptUnsaved ? (
-            <button type="button" className="button primary" ref={revertRef} onClick={close}>
-              OK
-            </button>
-          ) : (
-            <>
-              <button type="button" className="button" ref={revertRef} disabled={busy || (expired && !stuck)} onClick={revert}>
-                Revert
-              </button>
-              <button type="button" className="button primary" disabled={busy || expired} onClick={keep}>
-                Keep
-              </button>
-            </>
-          )}
-        </div>
-      </AlertDialog>
+      </Dialog>
     </div>
   );
 }

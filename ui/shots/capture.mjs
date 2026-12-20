@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
-//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | css:<rule>)
+//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm | css:<rule>)
 // ---------------------------------------------------------------------------------------------
 
 // Storage and Cleanup flows, shared by shots and audits. The scan mock reports "running" once, then "done" 500 ms later.
@@ -35,6 +35,21 @@ const tile = (n, rest = "") => `.sec-tiles > li:nth-child(${n}) ${rest}`.trim();
 const NET = "nav:network;wait:1500";
 const NET_VIRTUAL = `${NET};click:.net-virtual summary`;
 const SEC_DIALOG = `nav:security;click:${tile(7, ".switch")};show:.dialog`;
+
+// Tweaks flows. The mock's list has 40 tweaks over 8 categories; ids contain a dot, so rows are attribute selectors. Tweak 12 is
+// applied by the app with a saved original on one of two settings (buttons "Show settings" and "Revert"); tweak 9 was set outside
+// the app (its open details offer "Restore Windows default"); tweak 31 fails when applied; tweak 2 needs an Explorer restart.
+const twId = (n) => `[id="tweak-tweak.t${String(n).padStart(2, "0")}"]`;
+const twRow = (n) => `.tweak-row:has(${twId(n)})`;
+const twShow = (n) => `${twRow(n)} .tweak-body .actions .button`;
+const TW_LIST = 'nav:tweaks;click:.tweaks [aria-label="View"] button:nth-child(2)';
+const TW_PICK = `${TW_LIST};click:${twId(0)};click:${twId(1)};click:${twId(2)};click:${twId(5)}`;
+const TW_REVIEW = `${TW_PICK};click:.action-bar .button.primary;show:.dialog`;
+const TW_RESULTS = `${TW_LIST};click:${twId(0)};click:${twId(1)};click:${twId(2)};click:${twId(31)};click:.action-bar .button.primary;click:.dialog .button.primary;show:.tw-results`;
+const TW_OPEN = `${TW_LIST};click:${twShow(12)};click:${twShow(9)};show:${twRow(12)}`;
+const preset = (id) => `[data-preset="${id}"]`;
+const PRESET_CONFIRM = `nav:tweaks;click:${preset("gaming")} .button.primary;show:${preset("gaming")}`;
+const PRESET_RUN = `${PRESET_CONFIRM};click:.dialog .button.primary;show:${preset("gaming")}`;
 
 export const SHOTS = [
   { name: "overview", steps: "nav:dashboard;wait:3500", width: 1400, height: 900, fast: 20 },
@@ -151,6 +166,51 @@ export const SHOTS = [
   // The tooltips show on hover only; the rule forces them open for the picture.
   { name: "security-tooltip", steps: "nav:security;css:.sec-tiles>li:nth-child(3) .sec-perf>.sec-tip{display:flex}", width: 1400, height: 900 },
   { name: "security-tooltip", steps: "nav:security;css:.sec-tiles>li:nth-child(3) .sec-perf>.sec-tip{display:flex}", width: 900, height: 560, scheme: "dark" },
+  { name: "tweaks-presets", steps: "nav:tweaks", width: 1400, height: 900 },
+  { name: "tweaks-presets", steps: "nav:tweaks", width: 900, height: 560 },
+  { name: "tweaks-presets-details", steps: `nav:tweaks;click:${preset("gaming")} button[aria-controls]`, width: 1400, height: 900 },
+  { name: "tweaks-presets-details", steps: `nav:tweaks;click:${preset("gaming")} button[aria-controls]`, width: 900, height: 560 },
+  { name: "tweaks-preset-confirm", steps: PRESET_CONFIRM, width: 1400, height: 900 },
+  { name: "tweaks-preset-confirm", steps: PRESET_CONFIRM, width: 900, height: 560 },
+  { name: "tweaks-preset-menu", steps: `nav:tweaks;context:${preset("gaming")}`, width: 1400, height: 900 },
+  { name: "tweaks-preset-menu", steps: `nav:tweaks;context:${preset("gaming")}`, width: 900, height: 560 },
+  // The run takes 4 s in the mock (shortened by fast=<n>): the progress shot is taken inside it, the result shot after it.
+  { name: "tweaks-preset-progress", steps: PRESET_RUN, width: 1400, height: 900 },
+  { name: "tweaks-preset-progress", steps: PRESET_RUN, width: 900, height: 560 },
+  { name: "tweaks-preset-result", steps: `${PRESET_RUN};wait:700;show:${preset("gaming")}`, width: 1400, height: 900, fast: 20 },
+  { name: "tweaks-preset-result", steps: `${PRESET_RUN};wait:700;show:${preset("gaming")}`, width: 900, height: 560, fast: 20 },
+  { name: "tweaks-preset-nothing", steps: `nav:tweaks;click:${preset("minimal")} .button.primary;show:${preset("minimal")}`, width: 900, height: 560 },
+  { name: "tweaks-presets-error", steps: "nav:tweaks", width: 900, height: 560, fail: "get_setup_overview" },
+  { name: "tweaks-presets-standard-user", steps: "nav:tweaks", width: 900, height: 560, elevated: 0 },
+  { name: "tweaks-presets", steps: "nav:tweaks", width: 900, height: 560, scheme: "dark" },
+  { name: "tweaks-list", steps: TW_LIST, width: 1400, height: 900 },
+  { name: "tweaks-list", steps: TW_LIST, width: 900, height: 560 },
+  { name: "tweaks-list", steps: TW_LIST, width: 900, height: 560, scheme: "dark" },
+  { name: "tweaks-list-scrolled", steps: `${TW_PICK};scroll:main.content:900`, width: 1400, height: 900 },
+  { name: "tweaks-list-scrolled", steps: `${TW_PICK};scroll:main.content:900`, width: 900, height: 560 },
+  { name: "tweaks-list-scrolled", steps: `${TW_PICK};scroll:main.content:900`, width: 900, height: 560, scheme: "dark" },
+  { name: "tweaks-list-settings", steps: TW_OPEN, width: 1400, height: 900 },
+  { name: "tweaks-list-settings", steps: TW_OPEN, width: 900, height: 560 },
+  { name: "tweaks-list-settings", steps: TW_OPEN, width: 640, height: 720 },
+  { name: "tweaks-list-settings", steps: TW_OPEN, width: 900, height: 560, scheme: "dark" },
+  { name: "tweaks-row-menu", steps: `${TW_LIST};click:${twShow(12)};show:${twRow(12)};context:${twRow(12)}`, width: 1400, height: 900 },
+  { name: "tweaks-row-menu", steps: `${TW_LIST};click:${twShow(12)};show:${twRow(12)};context:${twRow(12)}`, width: 900, height: 560 },
+  { name: "tweaks-row-menu-closed", steps: `${TW_LIST};show:${twRow(9)};context:${twRow(9)}`, width: 900, height: 560 },
+  { name: "tweaks-review", steps: TW_REVIEW, width: 1400, height: 900 },
+  { name: "tweaks-review", steps: TW_REVIEW, width: 900, height: 560 },
+  { name: "tweaks-review", steps: TW_REVIEW, width: 900, height: 560, scheme: "dark" },
+  { name: "tweaks-results", steps: TW_RESULTS, width: 1400, height: 900 },
+  { name: "tweaks-results", steps: TW_RESULTS, width: 900, height: 560 },
+  { name: "tweaks-history", steps: `${TW_LIST};click:.tw-history button;scroll:main.content:99999`, width: 1400, height: 900 },
+  { name: "tweaks-history", steps: `${TW_LIST};click:.tw-history button;scroll:main.content:99999`, width: 900, height: 560 },
+  { name: "tweaks-list-standard-user", steps: TW_LIST, width: 900, height: 560, elevated: 0 },
+  { name: "tweaks-list-error", steps: TW_LIST, width: 1400, height: 900, fail: "list_tweaks" },
+  { name: "tweaks-list-error", steps: TW_LIST, width: 900, height: 560, fail: "list_tweaks" },
+  { name: "tweaks-restart-confirm", steps: 'nav:tweaks;click:.page-actions .button:nth-child(2);show:.dialog', width: 900, height: 560 },
+  // The keep-or-revert question appears over whatever page is open; no fast=, so the countdown does not run out.
+  { name: "tweaks-display-confirm", steps: "nav:tweaks;emit:displayConfirm", width: 1400, height: 900 },
+  { name: "tweaks-display-confirm", steps: "nav:tweaks;emit:displayConfirm", width: 900, height: 560 },
+  { name: "tweaks-display-confirm", steps: "nav:tweaks;emit:displayConfirm", width: 900, height: 560, scheme: "dark" },
   { name: "tabs", steps: "", width: 900, height: 560 },
   { name: "tabs", steps: "", width: 900, height: 560, scheme: "dark" },
   { name: "tabs-standard-user", steps: "", width: 900, height: 560, elevated: 0 },
@@ -200,6 +260,10 @@ export const AUDITS = [
   { name: "audit-security", steps: "nav:security", widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-security-detail", steps: `nav:security;click:${tile(1, ".sec-tile-head")}`, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-security-dialog", steps: SEC_DIALOG, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-tweaks-presets", steps: "nav:tweaks", widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-tweaks-list", steps: TW_LIST, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-tweaks-settings", steps: TW_OPEN, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-tweaks-review", steps: TW_REVIEW, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-cleanup", steps: "nav:cleanup", widths: [1400, 1100, 900, 640], height: 720 },
   {
     name: "audit-cleanup-analyzed",

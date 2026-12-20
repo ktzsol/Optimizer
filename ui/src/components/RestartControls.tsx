@@ -1,7 +1,7 @@
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { commands } from "../bindings";
 import { describeError } from "../lib/errors";
-import { AlertDialog } from "./AlertDialog";
+import { Button, Dialog, Notice } from "./ui";
 
 /** "Restart Explorer" and "Restart PC" buttons plus their confirm/status text. One call = one state. */
 export function useRestartControls(opts: { disabled?: boolean; small?: boolean } = {}): {
@@ -9,7 +9,6 @@ export function useRestartControls(opts: { disabled?: boolean; small?: boolean }
   feedback: ReactNode;
 } {
   const { disabled = false, small = false } = opts;
-  const confirmId = useId();
   const [explorer, setExplorer] = useState<"idle" | "running" | "done">("idle");
   const [confirming, setConfirming] = useState(false);
   const [pcCalling, setPcCalling] = useState(false);
@@ -52,23 +51,22 @@ export function useRestartControls(opts: { disabled?: boolean; small?: boolean }
       .finally(() => setPcCalling(false));
   }
 
-  const cls = small ? "button small" : "button";
+  const size = small ? "small" : "regular";
   const running = explorer === "running";
 
   const buttons = (
     <>
-      <button
-        type="button"
-        className={cls}
+      <Button
+        size={size}
         disabled={disabled || running}
         title="Open File Explorer windows will close."
         onClick={restartExplorer}
       >
         {running ? "Restarting…" : "Restart Explorer"}
-      </button>
-      <button type="button" className={cls} disabled={disabled || running} onClick={openConfirm}>
+      </Button>
+      <Button size={size} disabled={disabled || running} onClick={openConfirm}>
         Restart PC&hellip;
-      </button>
+      </Button>
     </>
   );
 
@@ -76,23 +74,20 @@ export function useRestartControls(opts: { disabled?: boolean; small?: boolean }
   const feedback = showAny ? (
     <>
       {confirming && (
-        <AlertDialog
-          labelledBy={confirmId}
+        <Dialog
+          title="Restart the PC now?"
           onCancel={() => !pcCalling && setConfirming(false)}
-          className="notice confirm"
+          actions={
+            <>
+              <Button variant="primary" disabled={pcCalling} onClick={restartPc}>
+                Restart now
+              </Button>
+              <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            </>
+          }
         >
-          <p id={confirmId}>
-            Restart the PC now? Save your work first. Apps with unsaved work can hold the restart up.
-          </p>
-          <div className="actions">
-            <button type="button" className="button primary" disabled={pcCalling} onClick={restartPc}>
-              Restart now
-            </button>
-            <button type="button" className="button" onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-          </div>
-        </AlertDialog>
+          <p>Save your work first. Apps with unsaved work can hold the restart up.</p>
+        </Dialog>
       )}
       {pcDone && (
         <p role="status" className="muted-inline">
@@ -105,9 +100,9 @@ export function useRestartControls(opts: { disabled?: boolean; small?: boolean }
         </p>
       )}
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
     </>
   ) : null;

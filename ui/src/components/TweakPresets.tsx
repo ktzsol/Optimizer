@@ -4,8 +4,9 @@ import { commands, type SetupProfile, type TweakInfo, type TweakPlan, type Tweak
 import { describeError } from "../lib/errors";
 import { TWEAK_PROGRESS_EVENT, type StepProgress, type TweakProgress } from "../lib/tweakProgress";
 import { explorerOutcome, presetGroups, restartText } from "../lib/tweakText";
-import { AlertDialog } from "./AlertDialog";
+import ContextMenu, { type MenuItem } from "./ContextMenu";
 import { ExplorerRestart } from "./ExplorerRestart";
+import { Button, Card, Checkbox, Chip, Dialog, Notice, ProgressBar, useContextMenu } from "./ui";
 
 interface PresetState {
   profileId: string;
@@ -39,6 +40,8 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
   const [preset, setPreset] = useState<PresetState | null>(null);
   const [restorePoint, setRestorePoint] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const menu = useContextMenu<string>();
+  const { target: menuTarget, close: closeMenu } = menu;
 
   const presetActive = !!preset?.phase;
   useEffect(() => onBusyChange(presetActive), [presetActive, onBusyChange]);
@@ -114,12 +117,29 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
 
   if (loadError) {
     return (
-      <p role="alert" className="notice error">
+      <Notice tone="error" role="alert">
         {loadError}
-      </p>
+      </Notice>
     );
   }
   if (profiles === null) return <p className="muted">Loading presets…</p>;
+
+  const menuProfile = menuTarget ? profiles.find((p) => p.id === menuTarget.value) : undefined;
+
+  /** The same three actions the card's buttons offer, with their current labels and disabled rules. */
+  function menuItems(p: SetupProfile): MenuItem[] {
+    const blocked = (disabled || presetActive || tweaks === null);
+    return [
+      {
+        kind: "action",
+        label: preset?.profileId === p.id && preset.phase === "applying" ? "Applying…" : "Apply…",
+        disabled: blocked,
+        onSelect: () => void planProfile(p),
+      },
+      { kind: "action", label: "Customize", disabled: blocked, onSelect: () => onCustomize(p) },
+      { kind: "action", label: expanded.has(p.id) ? "Hide details" : "Show details", onSelect: () => toggleExpanded(p.id) },
+    ];
+  }
 
   return (
     <>
@@ -138,29 +158,34 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
           const isOpen = expanded.has(p.id);
           const detailsId = `preset-details-${p.id}`;
           const blocked = disabled || presetActive || tweaks === null;
+          const bound = menu.bind(p.id);
+          const resultOk = st?.result ? failedItems.length === 0 && (st.result.restorePoint?.ok ?? true) : false;
           return (
-            <div key={p.id} className="panel preset-card">
-              <h2>{p.name}</h2>
+            <Card
+              key={p.id}
+              title={p.name}
+              className={`preset-card${menuTarget?.value === p.id ? " menu" : ""}`}
+              data-preset={p.id}
+              role="group"
+              aria-label={p.name}
+              tabIndex={0}
+              onContextMenu={bound.onContextMenu}
+              onKeyDown={bound.onKeyDown}
+            >
               <p className="muted-inline">{p.description}</p>
               <p className="muted-inline">
                 {uniqueIds.length} tweaks{tweaks !== null ? ` · ${appliedCount} already applied` : ""}
               </p>
               <div className="actions">
-                <button type="button" className="button small primary" disabled={blocked} onClick={() => void planProfile(p)}>
+                <Button size="small" variant="primary" disabled={blocked} onClick={() => void planProfile(p)}>
                   {st?.phase === "applying" ? "Applying…" : "Apply…"}
-                </button>
-                <button type="button" className="button small" disabled={blocked} onClick={() => onCustomize(p)}>
+                </Button>
+                <Button size="small" disabled={blocked} onClick={() => onCustomize(p)}>
                   Customize
-                </button>
-                <button
-                  type="button"
-                  className="button small"
-                  aria-expanded={isOpen}
-                  aria-controls={detailsId}
-                  onClick={() => toggleExpanded(p.id)}
-                >
+                </Button>
+                <Button size="small" aria-expanded={isOpen} aria-controls={detailsId} onClick={() => toggleExpanded(p.id)}>
                   {isOpen ? "Hide details" : "Show details"}
-                </button>
+                </Button>
               </div>
               {isOpen && (
                 <div id={detailsId} className="preset-details">
@@ -183,8 +208,8 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
                           {g.items.map((i) => (
                             <li key={i.id}>
                               {i.title}
-                              {i.status === "applied" && <span className="chip">Applied</span>}
-                              {(i.status === "notApplicable" || i.status === null) && <span className="chip">Not available</span>}
+                              {i.status === "applied" && <Chip>Applied</Chip>}
+                              {(i.status === "notApplicable" || i.status === null) && <Chip>Not available</Chip>}
                             </li>
                           ))}
                         </ul>
@@ -195,55 +220,40 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
               )}
               {st?.phase === "planning" && <p className="muted-inline">Preparing&hellip;</p>}
               {st?.phase === "confirm" && (
-                <AlertDialog labelledBy={`preset-confirm-${p.id}`} onCancel={cancelConfirm} className="notice confirm">
-                  <p id={`preset-confirm-${p.id}`}>
-                    <strong>Apply the {p.name} preset?</strong>
-                  </p>
+                <Dialog
+                  title={`Apply the ${p.name} preset?`}
+                  onCancel={cancelConfirm}
+                  actions={
+                    <>
+                      <Button variant="primary" onClick={() => void applyProfile()}>
+                        Apply
+                      </Button>
+                      <Button onClick={cancelConfirm}>Cancel</Button>
+                    </>
+                  }
+                >
                   <p>
                     This applies {changeCount} change{changeCount === 1 ? "" : "s"} to Windows right away. Most can be undone from All
                     tweaks.
                   </p>
                   {st.plan?.restorePointAvailable && (
                     <>
-                      <label className="check">
-                        <input type="checkbox" checked={restorePoint} onChange={(e) => setRestorePoint(e.currentTarget.checked)} />
-                        Create a restore point first
-                      </label>
+                      <Checkbox
+                        label="Create a restore point first"
+                        checked={restorePoint}
+                        onChange={(e) => setRestorePoint(e.currentTarget.checked)}
+                      />
                       <p className="muted-inline">Takes up to a minute. Windows makes at most one restore point every 24 hours.</p>
                     </>
                   )}
-                  <div className="actions">
-                    <button type="button" className="button primary" onClick={() => void applyProfile()}>
-                      Apply
-                    </button>
-                    <button type="button" className="button" onClick={cancelConfirm}>
-                      Cancel
-                    </button>
-                  </div>
-                </AlertDialog>
+                </Dialog>
               )}
               {st?.phase === "applying" && (
-                <div role="status" aria-live="polite" className="notice preset-progress">
-                  {st.progress?.stage === "item" ? (
-                    <div
-                      className="preset-progress-bar"
-                      role="progressbar"
-                      aria-label={`Applying ${p.name}`}
-                      aria-valuemin={0}
-                      aria-valuemax={st.progress.total}
-                      aria-valuenow={st.progress.index}
-                    >
-                      <span
-                        style={{
-                          width: `${st.progress.total > 0 ? Math.round((st.progress.index / st.progress.total) * 100) : 0}%`,
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <div className="preset-progress-bar indeterminate">
-                      <span />
-                    </div>
-                  )}
+                <Notice tone="info" role="status" aria-live="polite" className="preset-progress">
+                  <ProgressBar
+                    aria-label={`Applying ${p.name}`}
+                    value={st.progress?.stage === "item" ? (st.progress.total > 0 ? st.progress.index / st.progress.total : 0) : null}
+                  />
                   <p>
                     {st.progress === null
                       ? "Starting…"
@@ -252,7 +262,7 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
                         : `Applying ${st.progress.index + 1} of ${st.progress.total}: ${st.titles[st.progress.id] ?? st.progress.id}`}
                   </p>
                   <p className="muted-inline">Optional Windows features can take several minutes. Keep Optimizer open.</p>
-                </div>
+                </Notice>
               )}
               {st?.nothing && (
                 <p role="status" className="muted-inline">
@@ -260,62 +270,74 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
                 </p>
               )}
               {st?.error && (
-                <p role="alert" className="notice error">
+                <Notice tone="error" role="alert">
                   {st.error}
-                </p>
+                </Notice>
               )}
               {st?.result && (
-                <div
-                  ref={resultRef}
-                  tabIndex={-1}
-                  role="status"
-                  className={failedItems.length === 0 && (st.result.restorePoint?.ok ?? true) ? "notice success" : "notice"}
-                >
-                  <p className="preset-done">
-                    <strong>
-                      {failedItems.length === 0 && (st.result.restorePoint?.ok ?? true)
-                        ? `✓ ${p.name} applied — done.`
-                        : `${p.name} finished with ${failedItems.length + (st.result.restorePoint?.ok === false ? 1 : 0)} problem${
-                            failedItems.length + (st.result.restorePoint?.ok === false ? 1 : 0) === 1 ? "" : "s"
-                          }.`}
-                    </strong>
-                  </p>
-                  <p>
-                    Applied {st.result.items.filter((i) => i.ok && !i.skipped).length} of {st.result.items.length} tweaks.
-                    {totalSkipped > 0 && ` ${totalSkipped} skipped (already applied or not available).`}
-                  </p>
-                  {st.result.restorePoint && (
-                    <p className={st.result.restorePoint.ok ? "muted-inline" : "notice error"}>{st.result.restorePoint.message}</p>
-                  )}
-                  {failedItems.length > 0 && (
-                    <div className="notice error">
-                      <ul>
-                        {failedItems.map((i) => (
-                          <li key={i.id}>
-                            {st.titles[i.id] ?? i.id}: {i.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  {explorerOutcome(st.result) === "restarted" && <p>File Explorer was restarted.</p>}
-                  {explorerOutcome(st.result) === "needed" && (
-                    <>
-                      {st.result.explorerRestartError && (
-                        <p className="result bad">Couldn&rsquo;t restart File Explorer automatically: {st.result.explorerRestartError}</p>
-                      )}
-                      <ExplorerRestart />
-                    </>
-                  )}
-                  {restartText(st.result.restart).map((t) => (
-                    <p key={t}>{t}</p>
-                  ))}
+                <div ref={resultRef} tabIndex={-1} role="status" className="preset-result">
+                  <Notice tone={resultOk ? "success" : "warning"}>
+                    <p className="preset-done">
+                      <strong>
+                        {resultOk
+                          ? `✓ ${p.name} applied — done.`
+                          : `${p.name} finished with ${failedItems.length + (st.result.restorePoint?.ok === false ? 1 : 0)} problem${
+                              failedItems.length + (st.result.restorePoint?.ok === false ? 1 : 0) === 1 ? "" : "s"
+                            }.`}
+                      </strong>
+                    </p>
+                    <p>
+                      Applied {st.result.items.filter((i) => i.ok && !i.skipped).length} of {st.result.items.length} tweaks.
+                      {totalSkipped > 0 && ` ${totalSkipped} skipped (already applied or not available).`}
+                    </p>
+                    {st.result.restorePoint &&
+                      (st.result.restorePoint.ok ? (
+                        <p className="muted-inline">{st.result.restorePoint.message}</p>
+                      ) : (
+                        <Notice tone="error">{st.result.restorePoint.message}</Notice>
+                      ))}
+                    {failedItems.length > 0 && (
+                      <Notice tone="error">
+                        <ul>
+                          {failedItems.map((i) => (
+                            <li key={i.id}>
+                              {st.titles[i.id] ?? i.id}: {i.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </Notice>
+                    )}
+                    {explorerOutcome(st.result) === "restarted" && <p>File Explorer was restarted.</p>}
+                    {explorerOutcome(st.result) === "needed" && (
+                      <>
+                        {st.result.explorerRestartError && (
+                          <Notice tone="error">
+                            Couldn&rsquo;t restart File Explorer automatically: {st.result.explorerRestartError}
+                          </Notice>
+                        )}
+                        <ExplorerRestart />
+                      </>
+                    )}
+                    {restartText(st.result.restart).map((t) => (
+                      <p key={t}>{t}</p>
+                    ))}
+                  </Notice>
                 </div>
               )}
-            </div>
+            </Card>
           );
         })}
       </div>
+      {menuTarget && menuProfile && (
+        <ContextMenu
+          key={`${menuTarget.value}:${menuTarget.x}:${menuTarget.y}`}
+          x={menuTarget.x}
+          y={menuTarget.y}
+          items={menuItems(menuProfile)}
+          onClose={closeMenu}
+          label={`${menuProfile.name} actions`}
+        />
+      )}
     </>
   );
 }

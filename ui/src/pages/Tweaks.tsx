@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   commands,
   type JournalEntry,
@@ -15,7 +15,24 @@ import {
   type TweakRunResult,
   type TweakStatus,
 } from "../bindings";
-import { AlertDialog } from "../components/AlertDialog";
+import ContextMenu, { type MenuItem } from "../components/ContextMenu";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  Chip,
+  Dialog,
+  Group,
+  Notice,
+  PageHeader,
+  SearchField,
+  Section,
+  Segmented,
+  SelectMenu,
+  Toolbar,
+  useContextMenu,
+} from "../components/ui";
 import { ExplorerRestart } from "../components/ExplorerRestart";
 import { useRestartControls } from "../components/RestartControls";
 import { JournalList } from "../components/JournalList";
@@ -37,7 +54,7 @@ import { TWEAKS_CHANGED_EVENT } from "../lib/displayConfirm";
 import { presetSelection } from "../lib/setupText";
 import { TweakPresets } from "../components/TweakPresets";
 
-const RISK_BADGE: Record<TweakRisk, { cls: string; label: string }> = {
+const RISK_BADGE: Record<TweakRisk, { cls: "low" | "medium" | "high"; label: string }> = {
   safe: { cls: "low", label: "Safe" },
   moderate: { cls: "medium", label: "Moderate" },
   advanced: { cls: "high", label: "Advanced" },
@@ -261,6 +278,15 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
     );
   }, [tweaks, category, hideNA, statusFilter, query]);
 
+  // Right-click menu on a row: the same actions the row's buttons offer (its details toggle and its revert button).
+  const rowMenu = useContextMenu<string>();
+  const { target: rowMenuTarget, close: closeRowMenu } = rowMenu;
+  const menuTweak = rowMenuTarget ? visible.find((t) => t.id === rowMenuTarget.value) : undefined;
+  // The row can vanish after a reload or a filter change: close its menu with it.
+  useEffect(() => {
+    if (rowMenuTarget && !menuTweak) closeRowMenu();
+  }, [rowMenuTarget, menuTweak, closeRowMenu]);
+
   const hiddenNA = hideNA ? tweaks.filter((t) => t.status === "notApplicable").length : 0;
   const anyChangedByApp = tweaks.some((t) => t.changedByApp);
 
@@ -388,61 +414,62 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
     );
   }
 
+  function rowMenuItems(t: TweakInfo): MenuItem[] {
+    const revert = () => review({ kind: "changes", changes: [{ id: t.id, action: "revert" }] });
+    const items: MenuItem[] = [
+      { kind: "action", label: expanded.has(t.id) ? "Hide settings" : "Show settings", onSelect: () => toggleExpanded(t.id) },
+    ];
+    if (canRevert(t)) {
+      // "Restore Windows default" sits inside the open row's details; the menu offers it on a closed row too.
+      items.push({ kind: "action", label: t.changedByApp ? revertButtonLabel(t) : "Restore Windows default", disabled: busy, onSelect: revert });
+    }
+    return items;
+  }
+
   return (
-    <section>
-      <div className="title-row">
-        <h1>Tweaks</h1>
-        <div className="title-actions">
-          {restart.buttons}
-          <button type="button" className="button" onClick={() => void loadAll()} disabled={loading || busy}>
-            {loading ? "Loading..." : "Refresh"}
-          </button>
-        </div>
-      </div>
-      {restart.feedback}
-      <p className="muted">
+    <section className="page tweaks">
+      <PageHeader
+        title="Tweaks"
+        actions={
+          <>
+            {restart.buttons}
+            <Button onClick={() => void loadAll()} disabled={loading || busy}>
+              {loading ? "Loading..." : "Refresh"}
+            </Button>
+          </>
+        }
+      >
         Each change is reviewed before it is applied, and this app saves the previous value so it can be undone.
         {list ? ` Windows build ${list.build}.` : ""}
-      </p>
+      </PageHeader>
+      {restart.feedback}
 
-      {list && !list.elevated && (
-        <p className="notice">Running without administrator rights: machine-wide tweaks are read-only.</p>
-      )}
+      {list && !list.elevated && <Notice>Running without administrator rights: machine-wide tweaks are read-only.</Notice>}
       {list?.otherAccount && (
-        <p className="notice">
+        <Notice>
           Administrator rights belong to a different account than the one you are signed in with, so per-user tweaks
           can&rsquo;t be changed here.
-        </p>
+        </Notice>
       )}
-      {managedBy && (
-        <p className="notice">This PC is managed by {managedBy}; it may change some of these settings back.</p>
-      )}
+      {managedBy && <Notice>This PC is managed by {managedBy}; it may change some of these settings back.</Notice>}
       {error && (
-        <p role="alert" className="notice error">
+        <Notice tone="error" role="alert">
           {error}
-        </p>
+        </Notice>
       )}
 
-      <div className="segmented" role="group" aria-label="View">
-        <button
-          type="button"
-          className={`button ${view === "presets" ? "on" : ""}`}
-          aria-pressed={view === "presets"}
+      <Toolbar>
+        <Segmented
+          aria-label="View"
+          value={view}
+          onChange={setView}
           disabled={presetBusy}
-          onClick={() => setView("presets")}
-        >
-          Presets
-        </button>
-        <button
-          type="button"
-          className={`button ${view === "list" ? "on" : ""}`}
-          aria-pressed={view === "list"}
-          disabled={presetBusy}
-          onClick={() => setView("list")}
-        >
-          All tweaks
-        </button>
-      </div>
+          options={[
+            { value: "presets", label: "Presets" },
+            { value: "list", label: "All tweaks" },
+          ]}
+        />
+      </Toolbar>
 
       <div hidden={view !== "presets"}>
         <TweakPresets
@@ -458,85 +485,91 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
 
       {view === "list" && (
         <>
-      {presetNote && (
-        <div className="notice info" role="status">
-          <p>{presetNote}</p>
-          <div className="actions">
-            <button type="button" className="button small" onClick={() => setPresetNote(null)}>
-              Dismiss
-            </button>
+          {presetNote && (
+            <Notice tone="info" role="status">
+              <p>{presetNote}</p>
+              <div className="actions">
+                <Button size="small" onClick={() => setPresetNote(null)}>
+                  Dismiss
+                </Button>
+              </div>
+            </Notice>
+          )}
+
+          <Toolbar>
+            <Segmented
+              aria-label="Category"
+              value={category}
+              onChange={setCategory}
+              options={(["all", ...CATEGORY_ORDER] as CategoryFilter[]).map((c) => ({
+                value: c,
+                label: c === "all" ? "All" : CATEGORY_LABELS[c],
+              }))}
+            />
+            <SelectMenu
+              aria-label="Status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: "all", label: "All statuses" },
+                { value: "applied", label: "Applied" },
+                { value: "notApplied", label: "Not applied" },
+                { value: "partial", label: "Partial" },
+                { value: "changedByApp", label: "Changed by this app" },
+                { value: "drifted", label: "Changed outside this app" },
+              ]}
+            />
+            <SearchField
+              className="tw-search"
+              placeholder="Filter by title, effect or id"
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+              aria-label="Filter tweaks"
+            />
+            <Checkbox
+              label={`Hide not applicable${hiddenNA > 0 ? ` (${hiddenNA})` : ""}`}
+              checked={hideNA}
+              onChange={(e) => setHideNA(e.currentTarget.checked)}
+            />
+          </Toolbar>
+
+          <div className="action-bar">
+            <div className="actions">
+              <span>{selected.size} selected</span>
+              <Button variant="primary" disabled={selected.size === 0 || busy} onClick={reviewSelected}>
+                {planning ? "Preparing..." : "Review changes"}
+              </Button>
+              <Button disabled={selected.size === 0 || busy} onClick={() => setSelected(new Map())}>
+                Clear selection
+              </Button>
+              <Button disabled={!anyChangedByApp || busy} onClick={() => review({ kind: "all" })}>
+                Revert everything this app changed
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
-
-      <div className="toolbar wrap">
-        <div className="segmented" role="group" aria-label="Category">
-          {(["all", ...CATEGORY_ORDER] as CategoryFilter[]).map((c) => (
-            <button
-              key={c}
-              type="button"
-              className={`button ${category === c ? "on" : ""}`}
-              aria-pressed={category === c}
-              onClick={() => setCategory(c)}
-            >
-              {c === "all" ? "All" : CATEGORY_LABELS[c]}
-            </button>
-          ))}
-        </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.currentTarget.value as StatusFilter)}
-          aria-label="Status"
-        >
-          <option value="all">All statuses</option>
-          <option value="applied">Applied</option>
-          <option value="notApplied">Not applied</option>
-          <option value="partial">Partial</option>
-          <option value="changedByApp">Changed by this app</option>
-          <option value="drifted">Changed outside this app</option>
-        </select>
-        <input
-          type="search"
-          placeholder="Filter by title, effect or id"
-          value={query}
-          onChange={(e) => setQuery(e.currentTarget.value)}
-          aria-label="Filter tweaks"
-        />
-        <label className="check">
-          <input type="checkbox" checked={hideNA} onChange={(e) => setHideNA(e.currentTarget.checked)} />
-          Hide not applicable{hiddenNA > 0 ? ` (${hiddenNA})` : ""}
-        </label>
-      </div>
-
-      <div className="action-bar">
-        <div className="actions">
-          <span>{selected.size} selected</span>
-          <button type="button" className="button primary" disabled={selected.size === 0 || busy} onClick={reviewSelected}>
-            {planning ? "Preparing..." : "Review changes"}
-          </button>
-          <button type="button" className="button" disabled={selected.size === 0 || busy} onClick={() => setSelected(new Map())}>
-            Clear selection
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={!anyChangedByApp || busy}
-            onClick={() => review({ kind: "all" })}
-          >
-            Revert everything this app changed
-          </button>
-        </div>
-      </div>
         </>
       )}
 
       {plan && (
-        <AlertDialog labelledBy="tweaks-review-title" onCancel={() => !applying && cancelReview()}>
-          <p>
-            <strong id="tweaks-review-title">
-              Review {plan.items.length} change{plan.items.length === 1 ? "" : "s"}
-            </strong>
-          </p>
+        <Dialog
+          title={`Review ${plan.items.length} change${plan.items.length === 1 ? "" : "s"}`}
+          onCancel={() => !applying && cancelReview()}
+          actions={
+            <>
+              <Button variant="primary" disabled={allSkipped || applying || expired} onClick={apply}>
+                {makingRestorePoint ? "Creating restore point..." : applying ? "Applying..." : "Apply changes"}
+              </Button>
+              {expired && source && (
+                <Button disabled={planning} onClick={() => review(source)}>
+                  Review again
+                </Button>
+              )}
+              <Button disabled={applying} onClick={cancelReview}>
+                Cancel
+              </Button>
+            </>
+          }
+        >
           {runItems.length > 0 && <ul className="review-list">{runItems.map(renderItem)}</ul>}
           {skippedItems.length > 0 && (
             <>
@@ -552,46 +585,27 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
           )}
           {plan.restorePointAvailable && (
             <>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={restorePoint}
-                  disabled={applying}
-                  onChange={(e) => setRestorePoint(e.currentTarget.checked)}
-                />
-                Create a restore point first
-              </label>
+              <Checkbox
+                label="Create a restore point first"
+                checked={restorePoint}
+                disabled={applying}
+                onChange={(e) => setRestorePoint(e.currentTarget.checked)}
+              />
               <p className="muted-inline">
                 Takes up to a minute. Windows makes at most one restore point every 24 hours.
               </p>
             </>
           )}
           {dialogError && (
-            <p role="alert" className="result bad">
+            <Notice tone="error" role="alert">
               {dialogError}
-            </p>
+            </Notice>
           )}
-          <div className="actions">
-            <button type="button" className="button primary" disabled={allSkipped || applying || expired} onClick={apply}>
-              {makingRestorePoint ? "Creating restore point..." : applying ? "Applying..." : "Apply changes"}
-            </button>
-            {expired && source && (
-              <button type="button" className="button" disabled={planning} onClick={() => review(source)}>
-                Review again
-              </button>
-            )}
-            <button type="button" className="button" disabled={applying} onClick={cancelReview}>
-              Cancel
-            </button>
-          </div>
-        </AlertDialog>
+        </Dialog>
       )}
 
       {result && (
-        <div className="notice info" role="status">
-          <p>
-            <strong>Results</strong>
-          </p>
+        <Card title="Results" role="status" className="tw-results">
           <ul className="review-list">
             {result.items.map((r) => (
               <li key={`${r.id}:${r.action}`}>
@@ -608,15 +622,14 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
                   return undo === null ? null : (
                     <>
                       {" "}
-                      <button
-                        type="button"
-                        className="button small"
+                      <Button
+                        size="small"
                         disabled={busy}
                         aria-label={`Undo ${titleOf(r.id)}`}
                         onClick={() => review({ kind: "changes", changes: [{ id: r.id, action: undo }] })}
                       >
                         Undo
-                      </button>
+                      </Button>
                     </>
                   );
                 })()}
@@ -624,25 +637,26 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
               </li>
             ))}
           </ul>
-          {result.restorePoint && (
-            <p className={result.restorePoint.ok ? "" : "result bad"}>{result.restorePoint.message}</p>
-          )}
+          {result.restorePoint &&
+            (result.restorePoint.ok ? <p>{result.restorePoint.message}</p> : <Notice tone="error">{result.restorePoint.message}</Notice>)}
           {result.backupFile && (
             <p>
               Registry backup saved: <span className="mono">{basename(result.backupFile)}</span>{" "}
-              <button type="button" className="button small" onClick={revealBackup}>
+              <Button size="small" onClick={revealBackup}>
                 Show in folder
-              </button>
+              </Button>
             </p>
           )}
-          {revealError && <p className="result bad">{revealError}</p>}
+          {revealError && (
+            <Notice tone="error" role="alert">
+              {revealError}
+            </Notice>
+          )}
           {explorerOutcome(result) === "restarted" && <p>File Explorer was restarted.</p>}
           {explorerOutcome(result) === "needed" && (
             <>
               {result.explorerRestartError && (
-                <p className="result bad">
-                  Couldn&rsquo;t restart File Explorer automatically: {result.explorerRestartError}
-                </p>
+                <Notice tone="error">Couldn&rsquo;t restart File Explorer automatically: {result.explorerRestartError}</Notice>
               )}
               <ExplorerRestart />
             </>
@@ -651,175 +665,177 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
             <p key={t}>{t}</p>
           ))}
           <div className="actions">
-            <button type="button" className="button" onClick={() => setResult(null)}>
-              Dismiss
-            </button>
+            <Button onClick={() => setResult(null)}>Dismiss</Button>
           </div>
-        </div>
+        </Card>
       )}
 
       {view === "list" && (
         <>
-      {CATEGORY_ORDER.map((cat) => {
-        const group = visible.filter((t) => t.category === cat);
-        if (group.length === 0) return null;
-        return (
-          <div key={cat} className="tweak-group">
-            <h2>
-              {CATEGORY_LABELS[cat]} ({group.length})
-            </h2>
-            {group.map((t) => {
-              const reason = disabledReason(t) ?? conflictReason(t, tweaks, selected);
-              const isOpen = expanded.has(t.id);
-              const risk = RISK_BADGE[t.risk];
-              const hasSaved = t.ops.some((o) => o.savedOriginal !== null);
-              const checkId = `tweak-${t.id}`;
-              return (
-                <Fragment key={t.id}>
-                  <div className={`tweak-row ${t.status === "notApplicable" ? "dim" : ""}`}>
-                    <input
-                      id={checkId}
-                      type="checkbox"
-                      checked={selected.has(t.id)}
-                      disabled={reason !== null || busy}
-                      title={reason ?? undefined}
-                      onChange={() => toggleSelected(t)}
-                    />
-                    <div className="tweak-body">
-                      <label htmlFor={checkId}>
-                        <strong>{t.title}</strong>
-                      </label>
-                      <p>{t.effect}</p>
-                      <TradeoffHint hint={t.tradeoff} compact />
-                      {t.note && <p className="muted-inline">{t.note}</p>}
-                      <div className="tweak-chips">
-                        <span className={`badge ${risk.cls}`}>{risk.label}</span>
-                        <span className={`badge ${t.status === "applied" ? "low" : "neutral"}`}>
-                          {STATUS_LABELS[t.status]}
-                        </span>
-                        {t.changedByApp && <span className="chip new">Changed by this app</span>}
-                        {t.drifted && <span className="chip changed">Changed outside this app</span>}
-                        {t.setOutside && !t.changedByApp && <span className="chip plain">Already set outside this app</span>}
-                        {t.restoredDefault && (
-                          <span className="chip plain">Windows default restored &mdash; Apply puts the previous values back</span>
-                        )}
-                        {t.policyOverride && (
-                          <span className="chip changed" title={t.policyOverride}>
-                            Policy override
-                          </span>
-                        )}
-                        {t.setsPolicy && (
-                          <span
-                            className="chip plain"
-                            title="This tweak sets a Windows policy. While it is applied, the matching switch in Settings is greyed out and shows 'Some settings are managed by your organization'."
-                          >
-                            Policy · locks the Settings toggle
-                          </span>
-                        )}
-                        {t.restart === "explorer" && <span className="chip plain">Explorer restart</span>}
-                        {t.restart === "signOut" && <span className="chip plain">Sign out</span>}
-                        {t.restart === "reboot" && <span className="chip plain">Reboot</span>}
-                        <span className="chip plain">
-                          {t.source === "documented" ? "Documented by Microsoft" : "Community-known"}
-                        </span>
-                      </div>
-                      <div className="actions">
-                        <button
-                          type="button"
-                          className="button small"
-                          aria-expanded={isOpen}
-                          onClick={() => toggleExpanded(t.id)}
-                        >
-                          {isOpen ? "Hide settings" : "Show settings"}
-                        </button>
-                        {t.changedByApp && canRevert(t) && (
-                          <button
-                            type="button"
-                            className="button small"
-                            disabled={busy}
-                            onClick={() => review({ kind: "changes", changes: [{ id: t.id, action: "revert" }] })}
-                          >
-                            {revertButtonLabel(t)}
-                          </button>
-                        )}
-                      </div>
-                      {isOpen && (
-                        <div>
-                          <div className="table-wrap">
-                            <table className="ops-table">
-                              <thead>
-                                <tr>
-                                  <th>Setting</th>
-                                  <th>Current</th>
-                                  <th>This tweak sets</th>
-                                  <th>Windows default</th>
-                                  {hasSaved && <th>Saved original</th>}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {t.ops.map((o, oi) => (
-                                  <tr key={`${oi}:${o.targetLabel}`}>
-                                    <td className="mono">{o.targetLabel}</td>
-                                    <td>
-                                      {o.present ? o.current : "not on this PC"}
-                                      {o.error && <div className="result bad">{o.error}</div>}
-                                    </td>
-                                    <td>{o.present ? o.applied : "not on this PC"}</td>
-                                    <td>{o.present ? o.windowsDefault : "not on this PC"}</td>
-                                    {hasSaved && <td>{o.savedOriginal ?? ""}</td>}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
+          {CATEGORY_ORDER.map((cat) => {
+            const group = visible.filter((t) => t.category === cat);
+            if (group.length === 0) return null;
+            return (
+              <Section key={cat} title={`${CATEGORY_LABELS[cat]} (${group.length})`}>
+                <Group>
+                  {group.map((t) => {
+                    const reason = disabledReason(t) ?? conflictReason(t, tweaks, selected);
+                    const isOpen = expanded.has(t.id);
+                    const risk = RISK_BADGE[t.risk];
+                    const hasSaved = t.ops.some((o) => o.savedOriginal !== null);
+                    const checkId = `tweak-${t.id}`;
+                    const bound = rowMenu.bind(t.id);
+                    return (
+                      <div
+                        key={t.id}
+                        className={`group-row tweak-row${t.status === "notApplicable" ? " dim" : ""}${rowMenuTarget?.value === t.id ? " menu" : ""}`}
+                        role="group"
+                        aria-label={t.title}
+                        tabIndex={0}
+                        onContextMenu={bound.onContextMenu}
+                        onKeyDown={bound.onKeyDown}
+                      >
+                        <Checkbox
+                          label={null}
+                          id={checkId}
+                          checked={selected.has(t.id)}
+                          disabled={reason !== null || busy}
+                          title={reason ?? undefined}
+                          onChange={() => toggleSelected(t)}
+                        />
+                        <div className="tweak-body">
+                          <label htmlFor={checkId}>
+                            <strong>{t.title}</strong>
+                          </label>
+                          <p>{t.effect}</p>
+                          <TradeoffHint hint={t.tradeoff} compact />
+                          {t.note && <p className="muted-inline">{t.note}</p>}
+                          <div className="tweak-chips">
+                            <Badge tone={risk.cls}>{risk.label}</Badge>
+                            <Badge tone={t.status === "applied" ? "low" : "neutral"}>{STATUS_LABELS[t.status]}</Badge>
+                            {t.changedByApp && <Chip tone="new">Changed by this app</Chip>}
+                            {t.drifted && <Chip tone="changed">Changed outside this app</Chip>}
+                            {t.setOutside && !t.changedByApp && <Chip>Already set outside this app</Chip>}
+                            {t.restoredDefault && <Chip>Windows default restored &mdash; Apply puts the previous values back</Chip>}
+                            {t.policyOverride && (
+                              <Chip tone="changed" title={t.policyOverride}>
+                                Policy override
+                              </Chip>
+                            )}
+                            {t.setsPolicy && (
+                              <Chip title="This tweak sets a Windows policy. While it is applied, the matching switch in Settings is greyed out and shows 'Some settings are managed by your organization'.">
+                                Policy · locks the Settings toggle
+                              </Chip>
+                            )}
+                            {t.restart === "explorer" && <Chip>Explorer restart</Chip>}
+                            {t.restart === "signOut" && <Chip>Sign out</Chip>}
+                            {t.restart === "reboot" && <Chip>Reboot</Chip>}
+                            <Chip>{t.source === "documented" ? "Documented by Microsoft" : "Community-known"}</Chip>
                           </div>
-                          {!t.changedByApp && canRevert(t) && (
-                            <div className="actions spaced">
-                              <button
-                                type="button"
-                                className="button"
+                          <div className="actions">
+                            <Button size="small" aria-expanded={isOpen} onClick={() => toggleExpanded(t.id)}>
+                              {isOpen ? "Hide settings" : "Show settings"}
+                            </Button>
+                            {t.changedByApp && canRevert(t) && (
+                              <Button
+                                size="small"
                                 disabled={busy}
                                 onClick={() => review({ kind: "changes", changes: [{ id: t.id, action: "revert" }] })}
                               >
-                                Restore Windows default
-                              </button>
+                                {revertButtonLabel(t)}
+                              </Button>
+                            )}
+                          </div>
+                          {isOpen && (
+                            <div>
+                              <div className="tweak-ops">
+                                <table className="ops-table">
+                                  <thead>
+                                    <tr>
+                                      <th>Setting</th>
+                                      <th>Current</th>
+                                      <th>This tweak sets</th>
+                                      <th>Windows default</th>
+                                      {hasSaved && <th>Saved original</th>}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {t.ops.map((o, oi) => (
+                                      <tr key={`${oi}:${o.targetLabel}`}>
+                                        <td className="mono" data-label="Setting">
+                                          {o.targetLabel}
+                                        </td>
+                                        <td data-label="Current">
+                                          {o.present ? o.current : "not on this PC"}
+                                          {o.error && <div className="result bad">{o.error}</div>}
+                                        </td>
+                                        <td data-label="This tweak sets">{o.present ? o.applied : "not on this PC"}</td>
+                                        <td data-label="Windows default">{o.present ? o.windowsDefault : "not on this PC"}</td>
+                                        {hasSaved && <td data-label="Saved original">{o.savedOriginal ?? ""}</td>}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              {!t.changedByApp && canRevert(t) && (
+                                <div className="actions">
+                                  <Button
+                                    disabled={busy}
+                                    onClick={() => review({ kind: "changes", changes: [{ id: t.id, action: "revert" }] })}
+                                  >
+                                    Restore Windows default
+                                  </Button>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                </Fragment>
-              );
-            })}
-          </div>
-        );
-      })}
-      {list && visible.length === 0 && <p className="muted pad">No tweaks match.</p>}
-      {list === null && !error && (
-        <p className="loading-text pad" role="status" aria-live="polite">
-          Loading tweaks…
-        </p>
-      )}
+                      </div>
+                    );
+                  })}
+                </Group>
+              </Section>
+            );
+          })}
+          {list && visible.length === 0 && <p className="muted pad">No tweaks match.</p>}
+          {list === null && !error && (
+            <p className="loading-text pad" role="status" aria-live="polite">
+              Loading tweaks…
+            </p>
+          )}
         </>
       )}
 
-      <div className="changes">
-        <button type="button" className="button" aria-expanded={showHistory} onClick={() => setShowHistory((s) => !s)}>
+      <div className="tw-history">
+        <Button aria-expanded={showHistory} onClick={() => setShowHistory((s) => !s)}>
           {showHistory ? "Hide history" : "History"}
-        </button>
+        </Button>
         {showHistory && (
-          <JournalList
-            entries={history}
-            error={null}
-            emptyText="Nothing has been changed yet."
-            title={(h) =>
-              h.kind === "tweaks.restore_point"
-                ? historyKindLabel(h.kind)
-                : `${historyKindLabel(h.kind)} ${titleOf(h.targetId)}`
-            }
-          />
+          <div className="tw-journal">
+            <JournalList
+              entries={history}
+              error={null}
+              emptyText="Nothing has been changed yet."
+              title={(h) =>
+                h.kind === "tweaks.restore_point"
+                  ? historyKindLabel(h.kind)
+                  : `${historyKindLabel(h.kind)} ${titleOf(h.targetId)}`
+              }
+            />
+          </div>
         )}
       </div>
+
+      {rowMenuTarget && menuTweak && (
+        <ContextMenu
+          key={`${rowMenuTarget.value}:${rowMenuTarget.x}:${rowMenuTarget.y}`}
+          x={rowMenuTarget.x}
+          y={rowMenuTarget.y}
+          items={rowMenuItems(menuTweak)}
+          onClose={closeRowMenu}
+          label={`${menuTweak.title} actions`}
+        />
+      )}
     </section>
   );
 }

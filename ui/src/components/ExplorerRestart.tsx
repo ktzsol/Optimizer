@@ -2,6 +2,7 @@ import { useState } from "react";
 import { commands } from "../bindings";
 import { describeError } from "../lib/errors";
 import { EXPLORER_RESTART_TEXT } from "../lib/tweakText";
+import { Button, Notice } from "./ui";
 
 /** The "restart File Explorer" notice with its own busy/error/done state. */
 export function ExplorerRestart() {
@@ -27,12 +28,16 @@ export function ExplorerRestart() {
       ) : (
         <p>
           {EXPLORER_RESTART_TEXT}{" "}
-          <button type="button" className="button small" disabled={state === "restarting"} onClick={restart}>
+          <Button size="small" disabled={state === "restarting"} onClick={restart}>
             {state === "restarting" ? "Restarting..." : "Restart Explorer"}
-          </button>
+          </Button>
         </p>
       )}
-      {error && <p className="result bad">{error}</p>}
+      {error && (
+        <Notice tone="error" role="alert">
+          {error}
+        </Notice>
+      )}
     </>
   );
 }
