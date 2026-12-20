@@ -12,7 +12,7 @@ import type {
   SmartAttribute,
 } from "../bindings";
 import { formatGhz, formatTempC } from "./dashboardModel.ts";
-import { criticalWarningText, diskDramText, formatBytes, hex } from "./specsText.ts";
+import { criticalWarningText, diskDramText, formatBytes, healthPercent, hex } from "./specsText.ts";
 
 /** Shown for a value the drive, driver or sensor does not report (never "0" and never an empty cell). */
 export const NOT_REPORTED = "Not reported";
@@ -102,6 +102,8 @@ export function diskStatus(info: DiskInfo | null, health: DiskHealth | null): Di
   return { text: NOT_REPORTED, tone: "none", note: null };
 }
 
+export { healthPercent };
+
 export type DiskOverview = { headline: Reading[]; totals: Reading[]; source: string | null; empty: boolean };
 
 /**
@@ -116,13 +118,14 @@ export function diskOverview(info: DiskInfo | null, health: DiskHealth | null, o
   const source =
     log !== null || health?.source === "nvme" ? "NVMe SMART log" : health !== null ? "Windows storage counters" : "SMART attributes";
 
-  // Status, with the wear as its second line.
+  // Status, with the health figure (100 minus the percentage used) as its second line.
   const status = diskStatus(info, health);
   const used = log !== null ? log.percentageUsed : opts.wear === false || health === null ? null : health.percentageUsed;
-  const statusNote = [status.note, used === null ? null : `${used}% used`].filter((x): x is string => x !== null).join(" · ");
+  const healthNote = used !== null ? `Health ${healthPercent(used)}%` : opts.wear !== false ? "Health not reported" : null;
+  const statusNote = [status.note, healthNote].filter((x): x is string => x !== null).join(" · ");
   const statusTile: Reading = { label: "Status", value: status.text, pill: status.tone };
   if (statusNote !== "") statusTile.note = statusNote;
-  if (used !== null) statusTile.bar = clamp01(1 - used / 100);
+  if (used !== null) statusTile.bar = clamp01(healthPercent(used) / 100);
 
   // Temperature against the drive's thresholds.
   const temp = log?.compositeTempC ?? health?.temperatureC ?? null;

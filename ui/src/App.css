@@ -927,7 +927,7 @@ td .button.small + .button.small {
   margin-bottom: 6px;
 }
 
-/* Setup: the numbered steps are cards in an ordered list */
+/* Setup: the step cards sit in a list */
 .setup-steps {
   display: grid;
   gap: var(--sp-5);
@@ -957,16 +957,10 @@ td .button.small + .button.small {
   margin: 0 0 var(--sp-4);
 }
 
-.setup-step .card-body > p.muted {
-  margin: var(--sp-4) 0 0;
-}
-
-.setup-step .card-body > .actions,
 .setup-step .card-body > div > .actions {
   margin: var(--sp-4) 0 0;
 }
 
-.setup-step .card-body > :is(.notice, .dialog),
 .setup-step .card-body > div > :is(.notice, .dialog) {
   margin: var(--sp-5) 0 0;
 }
@@ -979,7 +973,7 @@ td .button.small + .button.small {
   margin-bottom: 0;
 }
 
-/* The tool rows of the link steps and of the install-USB panel */
+/* The tool rows of the install-USB panel */
 .setup-tools {
   margin: var(--sp-4) 0 0;
 }
@@ -2194,11 +2188,6 @@ td .button.small + .button.small {
 /* Label/value blocks whose labels are long: two columns only when each gets room. */
 .hw-blocks-roomy {
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-}
-
-.hw-thread-table {
-  font-size: var(--fs-s);
-  font-variant-numeric: tabular-nums;
 }
 
 .hw-chips {

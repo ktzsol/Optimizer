@@ -5,6 +5,11 @@ export type Row = [label: string, value: string];
 const DASH = "—";
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
+/** Drive health in percent from the reported percentage used (which may exceed 100): never below 0. */
+export function healthPercent(percentageUsed: number): number {
+  return Math.max(0, 100 - percentageUsed);
+}
+
 /** Binary units; no decimals when the value is whole, else one. */
 export function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n) || n < 0) return DASH;
@@ -333,7 +338,7 @@ export function diskHealthRows(d: DiskDetail): Row[] {
   // SSD wear only (NVMe log, or a disk known to be an SSD / SCM): HDDs and disks of unknown media type
   // report a meaningless 0 through the Windows counters.
   const wearKnown = h.source === "nvme" || d.disk.mediaType === "SSD" || d.disk.mediaType === "SCM";
-  if (h.percentageUsed !== null && wearKnown) rows.push(["Wear", `${h.percentageUsed}% used`]);
+  if (h.percentageUsed !== null && wearKnown) rows.push(["Health", `${healthPercent(h.percentageUsed)}%`]);
   if (h.availableSparePct !== null) {
     const threshold = h.availableSpareThresholdPct !== null ? ` (threshold ${h.availableSpareThresholdPct}%)` : "";
     rows.push(["Available spare", `${h.availableSparePct}%${threshold}`]);

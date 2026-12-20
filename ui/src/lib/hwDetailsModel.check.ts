@@ -8,6 +8,7 @@ import {
   diskStatus,
   gpuIdentityRows,
   gpuSensorReadings,
+  healthPercent,
   infoForDisk,
   isPending,
   moduleTempReadings,
@@ -143,7 +144,7 @@ const full = diskOverview(
   null,
 );
 assert.equal(full.source, "NVMe SMART log");
-assert.deepEqual(full.headline[0], { label: "Status", value: "Good", pill: "ok", note: "4% used", bar: 0.96 });
+assert.deepEqual(full.headline[0], { label: "Status", value: "Good", pill: "ok", note: "Health 96%", bar: 0.96 });
 assert.equal(full.headline[1].value, "41 °C");
 assert.equal(full.headline[1].note, "Warning at 70 °C · critical at 80 °C");
 assert.equal(full.headline[1].bar, 41 / 80);
@@ -169,9 +170,19 @@ assert.equal(diskOverview(info({ nvmeLog: log() }), null).headline[1].bar, undef
 // the Windows counters: bytes as they are, wear can be switched off
 const counters = health({ temperatureC: 38, percentageUsed: 0, dataReadBytes: 2048, dataWrittenBytes: 0, readErrors: 0, writeErrors: 2 });
 const c1 = diskOverview(null, counters);
-assert.equal(c1.headline[0].note, "0% used");
+assert.equal(c1.headline[0].note, "Health 100%");
 assert.equal(diskOverview(null, counters, { wear: false }).headline[0].note, undefined);
 assert.equal(diskOverview(null, counters, { wear: false }).headline[0].bar, undefined);
+// a percentage used above 100 gives 0% health, never a negative figure
+const over = diskOverview(info({ nvmeLog: log({ percentageUsed: 120 }) }), null).headline[0];
+assert.equal(over.note, "Health 0%");
+assert.equal(over.bar, 0);
+// an SSD that reports no figure says so; the bar is left out
+const noFigure = diskOverview(null, health({ temperatureC: 38 })).headline[0];
+assert.equal(noFigure.note, "Health not reported");
+assert.equal(noFigure.bar, undefined);
+assert.equal(healthPercent(3), 97);
+assert.equal(healthPercent(150), 0);
 assert.equal(byLabel(c1.totals, "Data read"), "2 KB");
 assert.equal(byLabel(c1.totals, "Data written"), "0 B");
 assert.equal(byLabel(c1.totals, "Read errors"), "0");

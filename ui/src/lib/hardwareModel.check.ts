@@ -12,9 +12,6 @@ import {
   pushNetSamples,
   rateChartMax,
   resolveTab,
-  threadBlockCount,
-  threadBlocks,
-  threadPeaks,
 } from "./hardwareModel.ts";
 import { formatBitRate, linkSpeedText, ratesText } from "./networkModel.ts";
 import { formatUsedOf } from "./dashboardModel.ts";
@@ -185,22 +182,6 @@ assert.equal(rateChartMax([300]), 1000);
 assert.equal(rateChartMax([870_000]), 1_000_000);
 assert.equal(rateChartMax([3_400_000_000]), 5_000_000_000);
 assert.equal(rateChartMax([9_000_000]), 10_000_000);
-
-// threads
-assert.deepEqual(threadPeaks([[10, 20], [30, null], [5, 5, 5]], 2), [30, 20]);
-assert.deepEqual(threadPeaks([], 3), [null, null, null]);
-assert.deepEqual(threadPeaks([[null, 1]], 2), [null, 1]);
-assert.equal(threadBlockCount(1), 1);
-assert.equal(threadBlockCount(4), 2);
-assert.equal(threadBlockCount(16), 2);
-assert.equal(threadBlockCount(17), 3);
-assert.equal(threadBlockCount(32), 4);
-assert.equal(threadBlockCount(128), 4);
-assert.deepEqual(threadBlocks(0), []);
-assert.deepEqual(threadBlocks(5), [[0, 1, 2], [3, 4]]);
-assert.equal(threadBlocks(32).length, 4);
-assert.deepEqual(threadBlocks(32).flat(), Array.from({ length: 32 }, (_, i) => i));
-assert.deepEqual(threadBlocks(7).flat(), [0, 1, 2, 3, 4, 5, 6]);
 
 // module table: a column per reported field, in the usual order
 function mod(partial: Partial<MemoryModule>): MemoryModule {

@@ -51,7 +51,7 @@ const preset = (id) => `[data-preset="${id}"]`;
 const PRESET_CONFIRM = `nav:tweaks;click:${preset("gaming")} .button.primary;show:${preset("gaming")}`;
 const PRESET_RUN = `${PRESET_CONFIRM};click:.dialog .button.primary;show:${preset("gaming")}`;
 
-// Setup flows. Steps are cards with data-step (updates, chipset, activate, tools, tweaks, interrupts, reboot); the tool rows have data-tool.
+// Setup flows. The one step is a card with data-step (activate); the tool rows (install-USB panel) have data-tool.
 // The mock offers one install USB stick that already holds our answer file and installer (E:) and one with another tool's file (F:);
 // install=none lists no stick. Typing is the `type:<css>|<text>` step; the preview is debounced, hence the waits.
 const stepCard = (id) => `[data-step="${id}"]`;
@@ -334,8 +334,6 @@ export const SHOTS = [
   { name: "setup", steps: "nav:setup", width: 1400, height: 900 },
   { name: "setup", steps: "nav:setup", width: 900, height: 560 },
   { name: "setup", steps: "nav:setup", width: 900, height: 560, scheme: "dark" },
-  { name: "setup-tools", steps: `nav:setup;show:${stepCard("chipset")}`, width: 1400, height: 900 },
-  { name: "setup-tools", steps: `nav:setup;show:${stepCard("chipset")}`, width: 900, height: 560 },
   { name: "setup-script", steps: SETUP_SCRIPT, width: 1400, height: 900 },
   { name: "setup-script", steps: SETUP_SCRIPT, width: 900, height: 560 },
   { name: "setup-script-confirm", steps: SETUP_CONFIRM, width: 1400, height: 900 },
@@ -343,16 +341,7 @@ export const SHOTS = [
   { name: "setup-script-confirm", steps: SETUP_CONFIRM, width: 900, height: 560, scheme: "dark" },
   { name: "setup-script-menu", steps: `${SETUP_SCRIPT};context:${stepCard("activate")} .actions`, width: 1400, height: 900 },
   { name: "setup-script-menu", steps: `${SETUP_SCRIPT};context:${stepCard("activate")} .actions`, width: 900, height: 560 },
-  { name: "setup-updates-menu", steps: `nav:setup;context:${stepCard("updates")} .actions`, width: 900, height: 560 },
-  { name: "setup-tool-menu", steps: `nav:setup;show:${stepCard("chipset")};context:[data-tool="chipset-amd"]`, width: 1400, height: 900 },
-  { name: "setup-tool-menu", steps: `nav:setup;show:${stepCard("chipset")};context:[data-tool="chipset-amd"]`, width: 900, height: 560 },
-  { name: "setup-tool-error", steps: `nav:setup;click:[data-tool="chipset-amd"] .button;show:${stepCard("chipset")}`, width: 1400, height: 900, fail: "open_setup_tool" },
-  { name: "setup-tool-error", steps: `nav:setup;click:[data-tool="chipset-amd"] .button;show:${stepCard("chipset")}`, width: 900, height: 560, fail: "open_setup_tool" },
   { name: "setup-script-error", steps: `${SETUP_SCRIPT};click:${stepCard("activate")} .actions .button:nth-child(1)`, width: 900, height: 560, fail: "open_setup_tool" },
-  { name: "setup-updates-error", steps: `nav:setup;click:${stepCard("updates")} .actions .button.primary`, width: 900, height: 560, fail: "open_windows_update" },
-  { name: "setup-restart", steps: `nav:setup;show:${stepCard("reboot")}`, width: 1400, height: 900 },
-  { name: "setup-restart", steps: `nav:setup;show:${stepCard("reboot")}`, width: 900, height: 560 },
-  { name: "setup-restart-confirm", steps: `nav:setup;click:${stepCard("reboot")} .actions .button:nth-child(2);show:.dialog`, width: 900, height: 560 },
   { name: "setup-error", steps: "nav:setup", width: 1400, height: 900, fail: "get_setup_overview" },
   { name: "setup-error", steps: "nav:setup", width: 900, height: 560, fail: "get_setup_overview" },
   { name: "setup-standard-user", steps: "nav:setup", width: 1400, height: 900, elevated: 0 },
@@ -377,6 +366,8 @@ export const SHOTS = [
   { name: "install-drive-menu", steps: `${IM_DRIVES};context:[data-drive="E:"]`, width: 900, height: 560 },
   { name: "install-nodrives", steps: `${IM_OPEN};show:.install-drives,.install-media .setup-tools`, width: 900, height: 560, install: "none" },
   { name: "install-nodrives-menu", steps: `${IM_OPEN};context:.install-media [data-tool="rufus"]`, width: 900, height: 560, install: "none" },
+  { name: "install-tool-error", steps: `${IM_OPEN};click:.install-media [data-tool="rufus"] .button;show:.install-media [data-tool="rufus"]`, width: 1400, height: 900, install: "none", fail: "open_setup_tool" },
+  { name: "install-tool-error", steps: `${IM_OPEN};click:.install-media [data-tool="rufus"] .button;show:.install-media [data-tool="rufus"]`, width: 900, height: 560, install: "none", fail: "open_setup_tool" },
   { name: "install-confirm", steps: IM_CONFIRM, width: 1400, height: 900 },
   { name: "install-confirm", steps: IM_CONFIRM, width: 900, height: 560 },
   { name: "install-confirm", steps: IM_CONFIRM, width: 900, height: 560, scheme: "dark" },

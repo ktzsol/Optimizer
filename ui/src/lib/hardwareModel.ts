@@ -149,36 +149,6 @@ export function rateChartMax(series: Series): number {
   return niceMax(series.map((v) => (v === null ? null : v / unit)), 1) * unit;
 }
 
-// --- CPU threads -------------------------------------------------------------------------------
-
-/** Highest use of each of the `n` threads over the history; null where no sample has a number. */
-export function threadPeaks(history: (number | null)[][], n: number): (number | null)[] {
-  const peaks: (number | null)[] = Array.from({ length: n }, () => null);
-  for (const sample of history) {
-    if (sample.length !== n) continue;
-    sample.forEach((v, t) => {
-      if (v !== null && (peaks[t] === null || v > peaks[t]!)) peaks[t] = v;
-    });
-  }
-  return peaks;
-}
-
-/** How many side-by-side blocks the thread table is cut into: 2 to 4 (1 for a single thread). */
-export function threadBlockCount(n: number): number {
-  if (n <= 1) return 1;
-  return Math.min(4, Math.max(2, Math.ceil(n / 8)));
-}
-
-/** Thread indexes 0..n-1 cut into `threadBlockCount(n)` consecutive blocks. */
-export function threadBlocks(n: number): number[][] {
-  if (n <= 0) return [];
-  const count = threadBlockCount(n);
-  const size = Math.ceil(n / count);
-  const blocks: number[][] = [];
-  for (let from = 0; from < n; from += size) blocks.push(Array.from({ length: Math.min(size, n - from) }, (_, i) => from + i));
-  return blocks;
-}
-
 // --- memory modules and disks ----------------------------------------------------------------
 
 const MODULE_COLUMNS = ["Slot", "Size", "Manufacturer", "Part number", "Type", "Rated speed", "Configured speed", "Rank", "Data width", "Voltage"];

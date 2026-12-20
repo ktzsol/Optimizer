@@ -1,28 +1,19 @@
 import { useEffect, useState } from "react";
 import ContextMenu, { type MenuItem } from "../components/ContextMenu";
 import { InstallMedia } from "../components/InstallMedia";
-import { useRestartControls } from "../components/RestartControls";
-import { SetupToolList } from "../components/SetupToolList";
 import { Button, Card, Chip, Dialog, Notice, PageHeader, useContextMenu } from "../components/ui";
 import { commands, type SetupOverview } from "../bindings";
 import { describeError } from "../lib/errors";
 import { SETUP_STEPS } from "../lib/setupText";
 
-interface Props {
-  onNavigate: (page: "drivers" | "interrupts" | "tweaks") => void;
-  /** True while the Tweaks page is planning or applying, so restarting now would interrupt it. */
-  restartDisabled?: boolean;
-}
-
-export default function Setup({ onNavigate, restartDisabled }: Props) {
+export default function Setup() {
   const [overview, setOverview] = useState<SetupOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [toolErrors, setToolErrors] = useState<Record<string, string>>({});
   const [confirmRun, setConfirmRun] = useState(false);
   const [running, setRunning] = useState(false);
-  const [wuError, setWuError] = useState<string | null>(null);
-  // The step cards that offer two actions get a menu: the target is the step id.
+  // The step card that offers two actions gets a menu: the target is the step id.
   const menu = useContextMenu<string>();
   const { target: menuTarget, close: closeMenu } = menu;
 
@@ -49,11 +40,6 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
     commands.openSetupTool(id).catch((e: unknown) => setToolErrors((prev) => ({ ...prev, [id]: describeError(e) })));
   }
 
-  function openWindowsUpdate() {
-    setWuError(null);
-    commands.openWindowsUpdate().catch((e: unknown) => setWuError(describeError(e)));
-  }
-
   function runScript(id: string) {
     setConfirmRun(false);
     setRunning(true);
@@ -64,8 +50,6 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
       .finally(() => setRunning(false));
   }
 
-  const restart = useRestartControls({ small: true, disabled: restartDisabled });
-
   const menuStep = menuTarget ? SETUP_STEPS.find((s) => s.id === menuTarget.value) : undefined;
 
   /** The same buttons the step shows, with their labels and disabled rules. */
@@ -73,25 +57,16 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
     const step = SETUP_STEPS.find((s) => s.id === stepId);
     if (!step) return [];
     const a = step.action;
-    if (a.kind === "updates") {
-      return [
-        { kind: "action", label: "Open Windows Update", onSelect: openWindowsUpdate },
-        { kind: "action", label: "Open Drivers", onSelect: () => onNavigate("drivers") },
-      ];
-    }
-    if (a.kind === "script") {
-      return [
-        { kind: "action", label: "Open website", onSelect: () => openTool(a.toolId) },
-        { kind: "action", label: "Run script…", disabled: running, onSelect: () => setConfirmRun(true) },
-      ];
-    }
-    return [];
+    return [
+      { kind: "action", label: "Open website", onSelect: () => openTool(a.toolId) },
+      { kind: "action", label: "Run script…", disabled: running, onSelect: () => setConfirmRun(true) },
+    ];
   }
 
   return (
     <section className="page setup">
       <PageHeader title="New PC setup">
-        <p>A checklist for a fresh Windows install. Work through the steps in order; skip any you don&rsquo;t need.</p>
+        <p>Optional helpers for a fresh Windows install.</p>
       </PageHeader>
 
       {loading && <p className="muted">Loading...</p>}
@@ -102,18 +77,18 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
       )}
 
       {overview && (
-        <ol className="setup-steps">
-          {SETUP_STEPS.map((step, i) => {
+        <ul className="setup-steps">
+          {SETUP_STEPS.map((step) => {
             const a = step.action;
-            const tool = a.kind === "script" ? overview.tools.find((t) => t.id === a.toolId) : undefined;
-            const hasMenu = a.kind === "updates" || (a.kind === "script" && tool !== undefined);
+            const tool = overview.tools.find((t) => t.id === a.toolId);
+            const hasMenu = tool !== undefined;
             const bound = menu.bind(step.id);
             return (
               <li key={step.id}>
                 <Card
                   className={`setup-step${menuTarget?.value === step.id ? " menu" : ""}`}
                   data-step={step.id}
-                  title={`${i + 1}. ${step.title}`}
+                  title={step.title}
                   status={step.optional ? <Chip>Optional</Chip> : undefined}
                   {...(hasMenu
                     ? {
@@ -126,42 +101,7 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
                     : {})}
                 >
                   <p className="muted-inline">{step.detail}</p>
-                  {a.kind === "page" && (
-                    <div className="actions">
-                      <Button size="small" variant="primary" onClick={() => onNavigate(a.page)}>
-                        {a.label}
-                      </Button>
-                    </div>
-                  )}
-                  {a.kind === "updates" && (
-                    <>
-                      <div className="actions">
-                        <Button size="small" variant="primary" onClick={openWindowsUpdate}>
-                          Open Windows Update
-                        </Button>
-                        <Button size="small" onClick={() => onNavigate("drivers")}>
-                          Open Drivers
-                        </Button>
-                      </div>
-                      {wuError && (
-                        <Notice tone="error" role="alert">
-                          {wuError}
-                        </Notice>
-                      )}
-                    </>
-                  )}
-                  {a.kind === "links" && (
-                    <>
-                      {overview.tools.some((t) => t.group === a.group) && (
-                        <SetupToolList tools={overview.tools.filter((t) => t.group === a.group)} toolErrors={toolErrors} onOpenTool={openTool} />
-                      )}
-                      <p className="muted">
-                        These are independent third-party tools. This app isn&rsquo;t affiliated with or endorsed by their
-                        makers; each link opens the maker&rsquo;s own site.
-                      </p>
-                    </>
-                  )}
-                  {a.kind === "script" && tool && (
+                  {tool && (
                     <div>
                       <p>
                         <strong>{tool.name}</strong> &mdash; {tool.purpose}
@@ -210,18 +150,11 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
                       )}
                     </div>
                   )}
-                  {a.kind === "restart" && (
-                    <>
-                      <div className="actions">{restart.buttons}</div>
-                      {restart.feedback}
-                      {restartDisabled && <p className="muted-inline">The Tweaks page has a change in progress.</p>}
-                    </>
-                  )}
                 </Card>
               </li>
             );
           })}
-        </ol>
+        </ul>
       )}
       {overview && (
         <InstallMedia tools={overview.tools.filter((t) => t.group === "installMedia")} toolErrors={toolErrors} onOpenTool={openTool} />

@@ -15,7 +15,7 @@ import {
   threadGroups,
   usageText,
 } from "../../lib/dashboardModel";
-import { chunk, kvRows, threadBlocks, threadPeaks, type LoadSeries } from "../../lib/hardwareModel";
+import { chunk, kvRows, type LoadSeries } from "../../lib/hardwareModel";
 import { niceMax } from "../../lib/history";
 import { coreTable, smuGroups, type LiveRead } from "../../lib/hwDetailsModel";
 import { cpuRows, hex } from "../../lib/specsText";
@@ -102,40 +102,6 @@ function ThreadHistory({ history }: { history: (number | null)[][] }) {
         </svg>
       )}
       <span className="mon-heat-detail">{n === 0 ? "…" : `${n} threads · last ${seconds} s`}</span>
-    </div>
-  );
-}
-
-/** Thread, Usage and Peak (60 s) for every logical processor, cut into 2 to 4 side-by-side blocks. */
-function ThreadTable({ threads, history }: { threads: number[]; history: (number | null)[][] }) {
-  const n = threads.length;
-  const peaks = threadPeaks(history, n);
-  return (
-    <div className="hw-blocks">
-      {threadBlocks(n).map((block) => (
-        <table key={block[0]} className="hw-thread-table">
-          <thead>
-            <tr>
-              <th scope="col">Thread</th>
-              <th scope="col" className="num">
-                Usage
-              </th>
-              <th scope="col" className="num">
-                Peak (60 s)
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {block.map((t) => (
-              <tr key={t}>
-                <td className="nw">{t}</td>
-                <td className="num">{Math.round(threads[t])}%</td>
-                <td className="num">{peaks[t] === null ? "—" : `${Math.round(peaks[t]!)}%`}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ))}
     </div>
   );
 }
@@ -227,12 +193,9 @@ export default function CpuView({ specs, load, topology, topologySettled, series
       sensors={
         <>
           <Card title="Threads" headingLevel={3}>
-            <div className="hw-stack">
-              <div className="hw-pair">
-                <ThreadGrid threads={topologySettled ? latest : null} topology={topology} />
-                <ThreadHistory history={load?.cpuThreadHistory ?? []} />
-              </div>
-              {latest !== null && <ThreadTable threads={latest} history={load?.cpuThreadHistory ?? []} />}
+            <div className="hw-pair">
+              <ThreadGrid threads={topologySettled ? latest : null} topology={topology} />
+              <ThreadHistory history={load?.cpuThreadHistory ?? []} />
             </div>
           </Card>
           <InternalSensors details={details} />

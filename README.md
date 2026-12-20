@@ -6,15 +6,15 @@ Optimizer is source-available, not open source: you may read, audit and build th
 
 ## Features
 
-- **Setup**: a checklist for a new PC, with built-in tweak profiles and links to third-party tools, plus an answer file for a Windows install USB so the next clean install uses a local account instead of a Microsoft account.
-- **Specs**: hardware overview, including memory details where they can be read.
+- **Setup**: helpers for a fresh Windows install: an optional Windows activation step, plus an answer file for a Windows install USB so the next clean install uses a local account instead of a Microsoft account.
+- **Overview**: hardware details in one tab per device (processor, graphics, memory, drives, network adapters, motherboard), including memory details where they can be read.
 - **Processes**: live process list with signature checks and a suspicion score.
 - **Startup**: every auto-start entry with a trust score; turn entries on or off and see the change history.
 - **Tweaks**: a catalog of Windows settings (privacy, performance, network and DNS, power, Windows features and more), with the current state, undo, and a restore point option.
 - **Security**: live status of Windows protections (Defender, firewall, SmartScreen, UAC, core isolation, Secure Boot, TPM and more), with what each one does and what turning it off trades. SmartScreen, UAC, virtualization-based security, memory integrity and the CPU mitigations have a switch (confirmation first, registry backup, and back on again from the same switch); Defender, Tamper Protection, the firewall and the firmware features are view-only.
 - **Interrupts**: PCI devices and their interrupt modes, with reviewed edits.
 - **Storage**: drive overview and a map of what uses the space, plus curated cleanup of caches and temporary files, reviewed before anything is deleted.
-- **Updates**: hardware and driver inventory, a read-only Windows Update check, and vendor driver and firmware hints.
+- **Drivers**: the installed drivers, with a filter by device class.
 - **Settings**: the hosts the app may contact, version and legal documents.
 
 ## Requirements

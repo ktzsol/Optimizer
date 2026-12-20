@@ -127,11 +127,8 @@ function conflictReason(t: TweakInfo, all: TweakInfo[], selected: Map<string, Tw
   return null;
 }
 
-export default function Tweaks({ presetsRequest, active = true, onBusyChange }: {
-  presetsRequest?: number | null;
+export default function Tweaks({ active = true }: {
   active?: boolean;
-  /** Told whenever the page starts or stops planning/applying (list or preset). */
-  onBusyChange?: (busy: boolean) => void;
 } = {}) {
   const [list, setList] = useState<TweakList | null>(null);
   const [history, setHistory] = useState<JournalEntry[] | null>(null);
@@ -161,7 +158,6 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
   const [presetBusy, setPresetBusy] = useState(false);
   const [profiles, setProfiles] = useState<SetupProfile[] | null>(null);
   const [profilesError, setProfilesError] = useState<string | null>(null);
-  const consumedPresetsRequest = useRef<number | null>(null);
   const firstActiveRun = useRef(true);
   const [presetNote, setPresetNote] = useState<string | null>(null);
 
@@ -232,13 +228,6 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
       cancelled = true;
     };
   }, []);
-
-  // The Setup page asks for the Presets view; each request key is used once.
-  useEffect(() => {
-    if (presetsRequest == null || consumedPresetsRequest.current === presetsRequest) return;
-    consumedPresetsRequest.current = presetsRequest;
-    setView("presets");
-  }, [presetsRequest]);
 
   function customizePreset(p: SetupProfile) {
     if (!list) return;
@@ -374,7 +363,6 @@ export default function Tweaks({ presetsRequest, active = true, onBusyChange }: 
   const skippedItems = plan?.items.filter((i) => i.skipReason !== null) ?? [];
   const planRestart = plan ? restartSummary(plan.restart) : null;
   const busy = planning || applying || presetBusy;
-  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   const restart = useRestartControls({ disabled: busy });
   const makingRestorePoint = applying && !!plan?.restorePointAvailable && restorePoint;
 

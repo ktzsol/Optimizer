@@ -45,8 +45,6 @@ function App() {
   const [sub, setSub] = useState<SubPage>(DEFAULT_SUB);
   // Same for the Storage tab's sub-page.
   const [storageSub, setStorageSub] = useState<StorageSub>(DEFAULT_STORAGE_SUB);
-  const [presetsRequest, setPresetsRequest] = useState<number | null>(null);
-  const [tweaksBusy, setTweaksBusy] = useState(false);
   const [storeHealth, setStoreHealth] = useState<StoreHealth | null>(null);
   const [healthDismissed, setHealthDismissed] = useState(false);
   // Pages that keep their state while hidden are mounted on first visit, not at startup. Keyed by page id or sub-page id.
@@ -70,14 +68,6 @@ function App() {
   function selectSub(next: SubPage) {
     setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
     setSub(next);
-  }
-
-  // Opens one System sub-page (e.g. from a button on another page).
-  function openSub(next: SubPage) {
-    if (page === "dashboard") homeScroll.current = contentRef.current?.scrollTop ?? 0;
-    setVisited((prev) => (prev.has("system") && prev.has(next) ? prev : new Set(prev).add("system").add(next)));
-    setSub(next);
-    setPage("system");
   }
 
   function navigate(next: Page) {
@@ -160,23 +150,13 @@ function App() {
           {/* Setup, Tweaks and Interrupts stay mounted after the first visit so an apply in progress survives switching pages. */}
           {visited.has("setup") && (
             <div hidden={page !== "setup"}>
-              <Setup
-                restartDisabled={tweaksBusy}
-                onNavigate={(p) => {
-                  if (p === "tweaks") {
-                    setPresetsRequest(Date.now());
-                    goTo(p);
-                  } else {
-                    openSub(p);
-                  }
-                }}
-              />
+              <Setup />
             </div>
           )}
           {page === "network" && <Network />}
           {visited.has("tweaks") && (
             <div hidden={page !== "tweaks"}>
-              <Tweaks presetsRequest={presetsRequest} active={page === "tweaks"} onBusyChange={setTweaksBusy} />
+              <Tweaks active={page === "tweaks"} />
             </div>
           )}
           {page === "security" && <Security />}

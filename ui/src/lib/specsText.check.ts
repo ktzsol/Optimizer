@@ -212,12 +212,12 @@ eq(hr.find(([k]) => k === "Critical warning")?.[1], "None");
 eq(hr.find(([k]) => k === "Data written")?.[1], "2 GB");
 eq(hr.some(([k]) => k === "Unsafe shutdowns"), false);
 eq(hr[hr.length - 1][1], "NVMe SMART log");
-eq(hr.some(([k]) => k === "Wear"), true);
+eq(hr.some(([k]) => k === "Health"), true);
 const unknownMedia = { ...healthDetail, disk: { ...disk, mediaType: null } };
-eq(diskHealthRows(unknownMedia).some(([k]) => k === "Wear"), true);
+eq(diskHealthRows(unknownMedia).some(([k]) => k === "Health"), true);
 const wmiUnknownMedia = { ...unknownMedia, health: { ...healthDetail.health, source: "wmi" as const } };
-eq(diskHealthRows(wmiUnknownMedia).some(([k]) => k === "Wear"), false);
-eq(diskHealthRows({ ...wmiUnknownMedia, disk: { ...disk, mediaType: "SSD" } }).some(([k]) => k === "Wear"), true);
+eq(diskHealthRows(wmiUnknownMedia).some(([k]) => k === "Health"), false);
+eq(diskHealthRows({ ...wmiUnknownMedia, disk: { ...disk, mediaType: "SSD" } }).some(([k]) => k === "Health"), true);
 eq(hr.some(([, v]) => v === "" || v === "—"), false);
 const driveText = formatSpecsText(fixture, null, [healthDetail]);
 for (const part of ["== Drive health ==", "Test SSD:", "  Temperature: 41 °C"]) {

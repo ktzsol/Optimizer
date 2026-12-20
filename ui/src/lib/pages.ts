@@ -20,7 +20,7 @@ export const TABS: TabItem[] = [
   { id: "network", label: "Network", description: "Adapters, link speed, addresses and live traffic." },
   { id: "tweaks", label: "Tweaks", description: "Apply a preset, or apply and undo single Windows tweaks." },
   { id: "security", label: "Security", description: "Windows protections and whether they are on." },
-  { id: "setup", label: "Setup", description: "Checklist for a fresh Windows install." },
+  { id: "setup", label: "Setup", description: "Helpers for a fresh Windows install." },
   { id: "settings", label: "Settings", description: "App info, network hosts and legal documents." },
 ];
 
