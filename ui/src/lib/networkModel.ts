@@ -258,3 +258,31 @@ export function wifiNoteText(n: WifiNote): string {
       return "Wi-Fi details unavailable.";
   }
 }
+
+export type NetRow = { label: string; value: string };
+
+/** "Off (static)", "On" or "On · server 192.168.2.1". */
+export function dhcpText(a: NetAdapter): string {
+  if (!a.dhcpEnabled) return "Off (static)";
+  return a.dhcpServer ? `On · server ${a.dhcpServer}` : "On";
+}
+
+/** The Wi-Fi link as label/value rows; empty without a link. */
+export function wifiRows(a: NetAdapter): NetRow[] {
+  const w = a.wifi;
+  if (!w) return [];
+  const rows: NetRow[] = [];
+  if (w.ssid) rows.push({ label: "Network", value: w.ssid });
+  if (w.bssid) rows.push({ label: "BSSID", value: w.bssid });
+  if (w.signalPercent !== null) rows.push({ label: "Signal", value: `${w.signalPercent}%${w.rssiDbm !== null ? ` · ${w.rssiDbm.toString().replace("-", "−")} dBm` : ""}` });
+  const standard = [w.generation, w.standard].filter((x): x is string => !!x).join(" · ");
+  if (standard) rows.push({ label: "Standard", value: standard });
+  const band = [w.band, w.channel !== null ? `channel ${w.channel}` : null].filter((x): x is string => !!x).join(" · ");
+  if (band) rows.push({ label: "Band / channel", value: band });
+  if (w.rxMbps !== null || w.txMbps !== null) {
+    const fmt = (v: number | null) => (v === null ? "—" : Math.round(v).toString());
+    rows.push({ label: "Rx / Tx rate", value: `${fmt(w.rxMbps)} / ${fmt(w.txMbps)} Mbps` });
+  }
+  if (w.security) rows.push({ label: "Security", value: w.security });
+  return rows;
+}

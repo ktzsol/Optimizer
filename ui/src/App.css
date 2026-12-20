@@ -56,39 +56,45 @@
   }
 }
 
-.sec-head {
-  display: flex;
-  align-items: center;
+/* Security: the state tiles (Card-based) and the detail panel. */
+.toolbar.sec-head {
   justify-content: space-between;
-  gap: 8px;
-  margin: 8px 0;
+  margin: 0 0 var(--sp-4);
 }
 
 .sec-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
-  gap: 8px;
+  gap: var(--sp-4);
   list-style: none;
   padding: 0;
-  margin: 0 0 12px;
+  margin: 0 0 var(--sp-5);
 }
 
-.sec-tile {
+.sec-tiles > li {
+  display: flex;
+  min-width: 0;
+}
+
+/* The tile is the containing block of the tooltip, the switch and the head's click overlay. */
+.sec-tile.card {
   position: relative;
+  flex: 1 1 auto;
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: var(--r-m);
+  cursor: pointer;
+}
+
+.sec-tile .card-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  cursor: pointer;
+  gap: var(--sp-1);
 }
 
 .sec-tile-head {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-1);
   align-items: flex-start;
   width: 100%;
   text-align: left;
@@ -124,65 +130,58 @@
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-.sec-detail-panel {
-  padding: 8px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  margin: 0 0 12px;
+.sec-tile.has-switch .sec-tile-head {
+  padding-right: 42px;
+}
+
+/* The shared switch, pinned to the tile's top-right corner above the head's click overlay. */
+.sec-tile .switch {
+  position: absolute;
+  top: var(--sp-4);
+  right: var(--sp-5);
+  z-index: 1;
+}
+
+.sec-hint {
+  color: var(--muted);
+  font-size: var(--fs-s);
 }
 
 .sec-detail-panel {
   container-type: inline-size;
+  margin: 0 0 var(--sp-5);
   overflow-wrap: anywhere;
 }
 
-.sec-detail-panel > strong {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 15px;
-}
-
 .sec-lead,
-.sec-dl {
+.sec-detail-panel .kv {
   max-width: 75ch;
 }
 
 .sec-lead {
-  margin: 0 0 8px;
+  margin: 0 0 var(--sp-4);
   line-height: 1.5;
 }
 
-/* display: block undoes the global two-column `dl` grid; each row is its own grid. */
-.sec-dl {
-  display: block;
-  margin: 0;
-}
-
-.sec-dl-row {
-  display: grid;
+.sec-detail-panel .kv {
   grid-template-columns: 140px minmax(0, 1fr);
-  gap: 12px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
+  gap: 0 var(--sp-5);
+}
+
+.sec-detail-panel .kv dt,
+.sec-detail-panel .kv dd {
+  padding: var(--sp-4) 0;
+  border-top: 1px solid var(--separator);
   line-height: 1.5;
 }
 
-.sec-dl-row dt {
-  color: var(--muted);
-  font-size: 12px;
+.sec-detail-panel .kv dt {
+  font-size: var(--fs-s);
   font-weight: 600;
 }
 
-.sec-dl-row dd {
-  margin: 0;
-  min-width: 0;
-  word-break: normal;
-  overflow-wrap: break-word;
-}
-
-.sec-dl-row dd p {
-  margin: 2px 0 0;
+.sec-detail-panel .kv dd p {
+  margin: var(--sp-1) 0 0;
 }
 
 .sec-ac-list {
@@ -192,16 +191,16 @@
 }
 
 .sec-ac-list li + li {
-  margin-top: 8px;
+  margin-top: var(--sp-4);
 }
 
 .sec-ac-want {
   display: inline-block;
-  margin-left: 8px;
-  padding: 0 6px;
+  margin-left: var(--sp-4);
+  padding: 0 var(--sp-3);
   border: 1px solid currentColor;
-  border-radius: 8px;
-  font-size: 11px;
+  border-radius: var(--r-m);
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 
@@ -216,18 +215,26 @@
 .sec-ac-note {
   display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 @container (max-width: 520px) {
-  .sec-dl-row {
+  .sec-detail-panel .kv {
     grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
+  }
+
+  .sec-detail-panel .kv dt {
+    padding-bottom: 0;
+  }
+
+  .sec-detail-panel .kv dd {
+    padding-top: var(--sp-1);
+    border-top: 0;
   }
 }
 
 .sec-title {
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 
@@ -247,7 +254,7 @@
 .sec-ico {
   display: inline-flex;
   vertical-align: middle;
-  margin-left: 6px;
+  margin-left: var(--sp-3);
 }
 
 .sec-ico > svg {
@@ -276,104 +283,40 @@
   color: var(--muted);
 }
 
+/* The tooltip is anchored to the tile (.sec-tile is the containing block), so it is never wider than the tile. Opaque surface. */
 .sec-tip {
   display: none;
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: var(--sp-5);
+  right: var(--sp-5);
   top: auto;
   margin-top: 20px;
   z-index: 20;
   width: auto;
   box-sizing: border-box;
   overflow-wrap: anywhere;
-  padding: 8px 10px;
+  padding: var(--sp-4) var(--sp-5);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-s);
   font-weight: 400;
   font-style: normal;
   line-height: 1.4;
   text-align: left;
   cursor: default;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  box-shadow: var(--shadow-pop);
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-2);
 }
 
 .sec-tip strong {
   font-weight: 600;
 }
 
-/* The tooltip is anchored to the tile (.sec-tile is the containing block), so it is never wider than the tile. */
 .sec-ico:hover > .sec-tip {
   display: flex;
-}
-
-.sec-tile.has-switch .sec-tile-head {
-  padding-right: 44px;
-}
-
-.sec-switch {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  width: 34px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg);
-  cursor: pointer;
-  z-index: 1;
-}
-
-.sec-switch::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform 0.12s;
-}
-
-.sec-switch[aria-checked="true"] {
-  background: var(--low);
-  border-color: var(--low);
-}
-
-.sec-switch[aria-checked="true"]::after {
-  background: var(--surface);
-  transform: translateX(16px);
-}
-
-.sec-switch:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.sec-switch:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.sec-switch.loading,
-.sec-switch.loading:disabled {
-  background: var(--border);
-  border-color: var(--border);
-  opacity: 1;
-  cursor: progress;
-  animation: sec-switch-pulse 1.2s ease-in-out infinite;
-}
-
-.sec-switch.loading::after {
-  background: var(--muted);
-  transform: translateX(8px);
 }
 
 @keyframes sec-switch-pulse {
@@ -386,21 +329,9 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sec-switch::after {
-    transition: none;
-  }
-
-}
-
 .loading-text {
   color: var(--muted);
   animation: sec-switch-pulse 1.2s ease-in-out infinite;
-}
-
-.sec-hint {
-  font-size: 0.85em;
-  color: var(--muted);
 }
 
 .changes {
@@ -1076,44 +1007,6 @@ td .button.small + .button.small {
     width: 100%;
     opacity: 0.6;
   }
-}
-
-/* Label/value grids and cards (the Network page uses these) */
-.spec-grid {
-  display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  gap: 4px 24px;
-  margin: 0 0 12px;
-}
-
-.spec-row {
-  display: contents;
-}
-
-.spec-grid dt {
-  color: var(--muted);
-}
-
-.spec-grid dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.spec-card {
-  margin: 0 0 12px;
-  padding: 10px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.spec-card h3 {
-  margin: 0 0 6px;
-  font-size: 14px;
-}
-
-.spec-card .spec-grid {
-  margin: 0;
 }
 
 .legal-text {
@@ -2303,121 +2196,58 @@ td .button.small + .button.small {
   overflow-wrap: anywhere;
 }
 
-/* Connectivity pills (Network.tsx still uses these) */
-.dash-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 3px 8px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
-.dash-pill-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-
-.dash-pill.bad {
-  border-color: color-mix(in srgb, var(--high) 45%, transparent);
-  background: var(--high-bg);
-}
-
-.dash-pill.bad .dash-pill-dot {
-  background: var(--high);
-}
-
-.dash-pill.warn {
-  border-color: color-mix(in srgb, var(--medium) 45%, transparent);
-  background: var(--medium-bg);
-}
-
-.dash-pill.warn .dash-pill-dot {
-  background: var(--medium);
-}
-
-.net-page {
-  min-width: 0;
-}
-
-.net-heading {
-  margin: 20px 0 8px;
-  font-size: 16px;
-}
+/* ---- Network page ------------------------------------------------------------------------------------------------ */
 
 .net-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  gap: 12px;
-  margin: 0 0 12px;
+  gap: var(--sp-5);
 }
 
 .net-card {
   min-width: 0;
-  margin: 0;
 }
 
-.net-card-head {
+/* The status pills sit at the right end of the card header. */
+.net-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  min-width: 0;
-}
-
-.net-card-head h3 {
-  min-width: 0;
-  margin: 0 auto 0 0;
-  overflow-wrap: anywhere;
+  gap: var(--sp-3);
+  margin-left: auto;
 }
 
 .net-desc {
   min-width: 0;
-  margin: 2px 0 8px;
+  margin: 0 0 var(--sp-4);
   overflow-wrap: anywhere;
 }
 
 .net-note {
-  margin: 8px 0 0;
+  margin: var(--sp-4) 0 0;
   overflow-wrap: anywhere;
 }
 
-.net-grid {
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+.net-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-5);
 }
 
-.net-grid dt,
-.net-grid dd {
+.net-error p {
   min-width: 0;
-  overflow-wrap: anywhere;
+  margin: 0;
 }
 
 .net-virtual {
-  margin: 8px 0 0;
+  margin: var(--sp-5) 0 0;
 }
 
 .net-virtual summary {
-  margin: 0 0 8px;
+  margin: 0 0 var(--sp-4);
   cursor: pointer;
-}
-
-.dash-pill.good {
-  border-color: color-mix(in srgb, var(--low) 45%, transparent);
-  background: var(--low-bg);
-}
-
-.dash-pill.good .dash-pill-dot {
-  background: var(--low);
 }
 
 /* ---- Services page ---------------------------------------------------------------------------------------------- */

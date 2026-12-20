@@ -3,44 +3,10 @@ import type { NetAdapter } from "../../bindings";
 import { Card, KeyValue, LineChart } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { rateChartMax, type NetSeries } from "../../lib/hardwareModel";
-import { formatBitRate, kindLabel, linkSpeedText, wifiNoteText, type NetRates } from "../../lib/networkModel";
-import { HwView, Readings } from "./HwParts";
+import { dhcpText, formatBitRate, kindLabel, linkSpeedText, wifiNoteText, wifiRows, type NetRates } from "../../lib/networkModel";
+import { HwView, Lines, Readings } from "./HwParts";
 
 type Row = { label: string; value: ReactNode };
-
-function Lines({ items }: { items: string[] }) {
-  return (
-    <>
-      {items.map((x) => (
-        <div key={x}>{x}</div>
-      ))}
-    </>
-  );
-}
-
-function dhcpText(a: NetAdapter): string {
-  if (!a.dhcpEnabled) return "Off (static)";
-  return a.dhcpServer ? `On · server ${a.dhcpServer}` : "On";
-}
-
-function wifiRows(a: NetAdapter): Row[] {
-  const w = a.wifi;
-  if (!w) return [];
-  const rows: Row[] = [];
-  if (w.ssid) rows.push({ label: "Network", value: w.ssid });
-  if (w.bssid) rows.push({ label: "BSSID", value: w.bssid });
-  if (w.signalPercent !== null) rows.push({ label: "Signal", value: `${w.signalPercent}%${w.rssiDbm !== null ? ` · ${w.rssiDbm.toString().replace("-", "−")} dBm` : ""}` });
-  const standard = [w.generation, w.standard].filter((x): x is string => !!x).join(" · ");
-  if (standard) rows.push({ label: "Standard", value: standard });
-  const band = [w.band, w.channel !== null ? `channel ${w.channel}` : null].filter((x): x is string => !!x).join(" · ");
-  if (band) rows.push({ label: "Band / channel", value: band });
-  if (w.rxMbps !== null || w.txMbps !== null) {
-    const fmt = (v: number | null) => (v === null ? "—" : Math.round(v).toString());
-    rows.push({ label: "Rx / Tx rate", value: `${fmt(w.rxMbps)} / ${fmt(w.txMbps)} Mbps` });
-  }
-  if (w.security) rows.push({ label: "Security", value: w.security });
-  return rows;
-}
 
 type Props = {
   adapter: NetAdapter;

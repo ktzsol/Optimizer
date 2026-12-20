@@ -12,6 +12,7 @@
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
 // Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
+//   | css:<rule> (adds one CSS rule to the page, e.g. css:.sec-perf>.sec-tip{display:flex} to show a :hover-only tooltip; the rule may not contain ';')
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
 // and, on a failed step, data-shots-error.
 
@@ -30,6 +31,7 @@ import type {
   DiskInfo,
   DramTimings,
   DriveInfo,
+  EthernetSettings,
   GpuSensors,
   HardwareInventory,
   InterruptInventory,
@@ -61,6 +63,8 @@ import type {
   TweakInfo,
   TreeNode,
   TweakList,
+  TweakPlan,
+  TweakRunResult,
   UsbTopology,
 } from "../src/bindings";
 import { STORAGE_SUB_TABS, SUB_TABS, TABS } from "../src/lib/pages";
@@ -588,8 +592,41 @@ function buildTweaks(): TweakInfo[] {
   return out;
 }
 
+/** The switch tweaks behind the Security tiles that have one (category "security"; the Tweaks page filters them out). */
+function securityTweak(tile: string, title: string, restart: "none" | "reboot"): TweakInfo {
+  return {
+    id: `security.${tile}`,
+    category: "security",
+    title,
+    effect: `Turns ${title} off.`,
+    risk: "advanced",
+    tradeoff: null,
+    note: null,
+    restart,
+    source: "documented",
+    status: "notApplied",
+    notApplicableReason: null,
+    changedByApp: false,
+    drifted: false,
+    setOutside: false,
+    policyOverride: null,
+    applyBlocked: null,
+    revertBlocked: null,
+    defaultDiffers: false,
+    restoredDefault: false,
+    setsPolicy: false,
+    conflictsWith: [],
+    ops: [],
+  };
+}
+
 const TWEAKS: TweakList = {
-  tweaks: buildTweaks(),
+  tweaks: [
+    ...buildTweaks(),
+    securityTweak("vbs", "Memory integrity (VBS)", "reboot"),
+    securityTweak("cpu_mitigations", "CPU vulnerability mitigations", "reboot"),
+    securityTweak("uac", "User Account Control", "none"),
+  ],
   build: 26300,
   elevated: ELEVATED,
   otherAccount: false,
@@ -713,6 +750,49 @@ function buildNetwork(n: number): NetworkStatus {
         metric: null,
         bytesReceived: 0,
         bytesSent: 0,
+      }),
+      // Software adapters (listed under "Virtual adapters"); not connected, so they get no Overview tab.
+      adapter({
+        ifIndex: 21,
+        name: "vEthernet (Default Switch)",
+        description: "Hyper-V Virtual Ethernet Adapter",
+        hardware: false,
+        connected: false,
+        receiveBps: null,
+        transmitBps: null,
+        mac: "AA-BB-CC-DD-EE-21",
+        ipv4: [],
+        ipv6: [],
+        gateways: [],
+        dnsServers: [],
+        dnsDoh: [],
+        dhcpEnabled: false,
+        dhcpServer: null,
+        metric: null,
+        bytesReceived: 0,
+        bytesSent: 0,
+      }),
+      adapter({
+        ifIndex: 22,
+        name: "Local Area Connection* 1",
+        description: "Microsoft Wi-Fi Direct Virtual Adapter",
+        kind: "other",
+        hardware: false,
+        connected: false,
+        receiveBps: null,
+        transmitBps: null,
+        mac: "AA-BB-CC-DD-EE-22",
+        mtu: null,
+        ipv4: [],
+        ipv6: [],
+        gateways: [],
+        dnsServers: [],
+        dnsDoh: [],
+        dhcpServer: null,
+        metric: null,
+        bytesReceived: 0,
+        bytesSent: 0,
+        wifiNote: "notConnected",
       }),
     ],
     primaryIfIndex: 12,
@@ -1574,6 +1654,61 @@ const USB_TOPOLOGY: UsbTopology = {
 // IPC mock
 // ---------------------------------------------------------------------------------------------
 
+const ETHERNET_SETTINGS: EthernetSettings = {
+  adapters: [
+    {
+      name: "Realtek Gaming 2.5GbE Family Controller",
+      guid: "{11111111-2222-3333-4444-555555555555}",
+      settings: [
+        { keyword: "*FlowControl", label: "Flow Control", value: "Rx & Tx Enabled", isDefault: true },
+        { keyword: "*InterruptModeration", label: "Interrupt Moderation", value: "Disabled", isDefault: false },
+        { keyword: "*JumboPacket", label: "Jumbo Frame", value: "Disabled", isDefault: true },
+        { keyword: "EEE", label: "Energy-Efficient Ethernet", value: "Disabled", isDefault: false },
+        { keyword: "*SpeedDuplex", label: "Speed & Duplex", value: "Auto Negotiation", isDefault: true },
+      ],
+    },
+    { name: "Intel(R) I211 Gigabit Network Connection", guid: "{66666666-7777-8888-9999-000000000000}", settings: [] },
+  ],
+};
+
+/** What turning a Security tile's protection off (or back on) would do; the plan is the same for every switch. */
+function securityPlan(changes: { id: string; action: "apply" | "revert" }[]): TweakPlan {
+  const c = changes[0];
+  const tile = c?.id.replace(/^security\./, "") ?? "";
+  const title = GUIDE_TITLES.find(([id]) => id === tile)?.[1] ?? tile;
+  const off = c?.action === "apply";
+  return {
+    planId: "plan-security",
+    items: [
+      {
+        id: c?.id ?? "security",
+        title,
+        action: c?.action ?? "apply",
+        ops: [{ targetLabel: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Enabled", from: off ? "1" : "0", to: off ? "0" : "1" }],
+        tradeoff: off ? { text: "Some games run a few percent faster, and the PC is easier to attack." } : null,
+        restart: "reboot",
+        revertSource: null,
+        skipReason: null,
+      },
+    ],
+    restart: { explorer: false, signOut: false, reboot: true },
+    expiresAt: BASE_TIME + 600,
+    restorePointAvailable: false,
+  };
+}
+
+function securityRun(): TweakRunResult {
+  return {
+    items: [{ id: "security.vbs", action: "apply", ok: true, skipped: false, message: null, note: null }],
+    restart: { explorer: false, signOut: false, reboot: true },
+    restorePoint: null,
+    backupFile: null,
+    explorerRestarted: false,
+    explorerRestartError: null,
+    displayConfirm: null,
+  };
+}
+
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 
 const LEGAL_TEXT = buildLegalText();
@@ -1637,7 +1772,9 @@ const HANDLERS: Record<string, Handler> = {
   open_windows_update: () => null,
   legal_doc: () => LEGAL_TEXT,
   list_interrupt_devices: () => INTERRUPTS,
-  ethernet_settings: () => ({ adapters: [] }),
+  ethernet_settings: () => ETHERNET_SETTINGS,
+  plan_tweaks: (a) => securityPlan((a?.changes as { id: string; action: "apply" | "revert" }[] | undefined) ?? []),
+  apply_tweak_plan: () => securityRun(),
   usb_watch_active: () => true,
   list_services: (): ServicesList => ({ services: SERVICES, elevated: ELEVATED }),
   get_setup_overview: () => SETUP_OVERVIEW,
@@ -1838,6 +1975,12 @@ async function runStep(step: string): Promise<void> {
     case "show":
       need<HTMLElement>(rest).scrollIntoView({ block: "start" });
       break;
+    case "css": {
+      const style = document.createElement("style");
+      style.textContent = rest;
+      document.head.appendChild(style);
+      break;
+    }
     case "wait":
       await sleep(Number(rest) || 0);
       return;

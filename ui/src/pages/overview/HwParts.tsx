@@ -6,6 +6,17 @@ import { isPending, readAtText, sensorNoteText, type LiveRead, type Reading } fr
 
 export type { Reading };
 
+/** One line per item, for a KeyValue cell that lists several values (addresses, gateways, DNS servers). */
+export function Lines({ items }: { items: string[] }): JSX.Element {
+  return (
+    <>
+      {items.map((x) => (
+        <div key={x}>{x}</div>
+      ))}
+    </>
+  );
+}
+
 /** A grid of tiles: the muted label above, the value below (optionally a note and a bar). Tiles wrap; nothing widens the grid. */
 export function Readings({ items, size = "regular" }: { items: Reading[]; size?: "regular" | "large" }): JSX.Element {
   return (

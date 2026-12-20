@@ -6,6 +6,7 @@ import {
   bitRates,
   connectivityStatus,
   connectivityText,
+  dhcpText,
   dnsEncryption,
   dnsProvider,
   dnsProviderLabel,
@@ -19,6 +20,7 @@ import {
   uplinkAdapter,
   vpnText,
   wifiNoteText,
+  wifiRows,
 } from "./networkModel.ts";
 
 // No @types/node in the UI project, so the checks use tiny local assertions instead of node:assert.
@@ -139,6 +141,31 @@ assert.equal(connectivityStatus("unknown"), null);
 assert.match(wifiNoteText("locationDenied"), /Location/);
 assert.equal(wifiNoteText("notConnected"), "Not connected to a Wi-Fi network.");
 assert.equal(wifiNoteText("unavailable"), "Wi-Fi details unavailable.");
+
+// dhcpText
+assert.equal(dhcpText(adapter({ dhcpEnabled: false, dhcpServer: "10.0.0.1" })), "Off (static)");
+assert.equal(dhcpText(adapter({ dhcpEnabled: true, dhcpServer: null })), "On");
+assert.equal(dhcpText(adapter({ dhcpEnabled: true, dhcpServer: "192.168.2.1" })), "On · server 192.168.2.1");
+
+// wifiRows
+assert.deepEqual(wifiRows(adapter()), []);
+assert.deepEqual(wifiRows(adapter({ wifi: link() })), []);
+assert.deepEqual(
+  wifiRows(adapter({ wifi: link({ ssid: "Home", signalPercent: 82, rssiDbm: -54, rxMbps: 866.4, txMbps: null, generation: "Wi-Fi 6E", standard: "802.11ax", band: "5 GHz", channel: 36, security: "WPA3-Personal" }) })),
+  [
+    { label: "Network", value: "Home" },
+    { label: "Signal", value: "82% · \u221254 dBm" },
+    { label: "Standard", value: "Wi-Fi 6E · 802.11ax" },
+    { label: "Band / channel", value: "5 GHz · channel 36" },
+    { label: "Rx / Tx rate", value: "866 / \u2014 Mbps" },
+    { label: "Security", value: "WPA3-Personal" },
+  ],
+);
+assert.deepEqual(wifiRows(adapter({ wifi: link({ bssid: "aa:bb", signalPercent: 40, channel: 6 }) })), [
+  { label: "BSSID", value: "aa:bb" },
+  { label: "Signal", value: "40%" },
+  { label: "Band / channel", value: "channel 6" },
+]);
 
 // primaryAdapter
 const eth = adapter({ ifIndex: 5, name: "Eth" });

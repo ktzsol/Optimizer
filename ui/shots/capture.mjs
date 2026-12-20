@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
-//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
+//   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | css:<rule>)
 // ---------------------------------------------------------------------------------------------
 
 // Storage and Cleanup flows, shared by shots and audits. The scan mock reports "running" once, then "done" 500 ms later.
@@ -28,6 +28,13 @@ const tick = (...ids) => ids.map((id) => `click:[data-cleanup="${id}"] input`).j
 const CLEANUP_ANALYZE = `nav:cleanup;${tick("browser", "thumbs")};click:.cleanup .actions .button.primary`;
 const CLEANUP_RUN = `nav:cleanup;${tick("temp", "browser", "wu")};click:.cleanup .actions .button.primary;click:.cleanup .actions .button:not(.primary);click:.dialog .button.primary`;
 const CLEANUP_DONE = `${CLEANUP_RUN};wait:2500`;
+
+// Network and Security flows. Tile order of the mock: 1 secure_boot, 2 tpm, 3 vbs (off in Windows: its switch is disabled), 4 defender,
+// 5 firewall, 6 smartscreen, 7 cpu_mitigations (switch), 8 uac (switch).
+const tile = (n, rest = "") => `.sec-tiles > li:nth-child(${n}) ${rest}`.trim();
+const NET = "nav:network;wait:1500";
+const NET_VIRTUAL = `${NET};click:.net-virtual summary`;
+const SEC_DIALOG = `nav:security;click:${tile(7, ".switch")};show:.dialog`;
 
 export const SHOTS = [
   { name: "overview", steps: "nav:dashboard;wait:3500", width: 1400, height: 900, fast: 20 },
@@ -118,6 +125,32 @@ export const SHOTS = [
   { name: "settings-mcp-end", steps: "nav:settings;scroll:main.content:99999", width: 900, height: 560 },
   { name: "settings-mcp-off", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560, mcp: "off" },
   { name: "settings-mcp-regenerate", steps: "nav:settings;show:.mcp-panel;click:[data-mcp-regenerate]", width: 900, height: 560 },
+  { name: "network", steps: NET, width: 1400, height: 900, fast: 20 },
+  { name: "network", steps: NET, width: 900, height: 560, fast: 20 },
+  { name: "network-error", steps: "nav:network", width: 1400, height: 900, fail: "network_status" },
+  { name: "network-error", steps: "nav:network", width: 900, height: 560, fail: "network_status" },
+  { name: "network-virtual", steps: `${NET_VIRTUAL};show:.net-virtual`, width: 1400, height: 900, fast: 20 },
+  { name: "network-virtual", steps: `${NET_VIRTUAL};show:.net-virtual`, width: 900, height: 560, fast: 20 },
+  { name: "network-end", steps: `${NET_VIRTUAL};scroll:main.content:99999`, width: 1400, height: 900, fast: 20 },
+  { name: "network-end", steps: `${NET_VIRTUAL};scroll:main.content:99999`, width: 900, height: 560, fast: 20 },
+  { name: "network-end", steps: `${NET_VIRTUAL};scroll:main.content:99999`, width: 900, height: 560, scheme: "dark", fast: 20 },
+  { name: "security", steps: "nav:security", width: 1400, height: 900 },
+  { name: "security", steps: "nav:security", width: 900, height: 560 },
+  { name: "security", steps: "nav:security", width: 900, height: 560, scheme: "dark" },
+  { name: "security-standard-user", steps: "nav:security", width: 900, height: 560, elevated: 0 },
+  { name: "security-errors", steps: "nav:security", width: 900, height: 560, fail: "security_guide,security_status,list_tweaks" },
+  { name: "security-detail", steps: `nav:security;click:${tile(1, ".sec-tile-head")}`, width: 1400, height: 900 },
+  { name: "security-detail", steps: `nav:security;click:${tile(1, ".sec-tile-head")}`, width: 900, height: 560 },
+  { name: "security-detail-vbs", steps: `nav:security;click:${tile(3, ".sec-tile-head")}`, width: 900, height: 560, scheme: "dark" },
+  { name: "security-dialog", steps: SEC_DIALOG, width: 1400, height: 900 },
+  { name: "security-dialog", steps: SEC_DIALOG, width: 900, height: 560 },
+  { name: "security-dialog", steps: SEC_DIALOG, width: 900, height: 560, scheme: "dark" },
+  { name: "security-menu", steps: `nav:security;context:${tile(7, ".sec-tile")}`, width: 1400, height: 900 },
+  { name: "security-menu", steps: `nav:security;context:${tile(7, ".sec-tile")}`, width: 900, height: 560 },
+  { name: "security-menu-disabled", steps: `nav:security;context:${tile(3, ".sec-tile")}`, width: 900, height: 560 },
+  // The tooltips show on hover only; the rule forces them open for the picture.
+  { name: "security-tooltip", steps: "nav:security;css:.sec-tiles>li:nth-child(3) .sec-perf>.sec-tip{display:flex}", width: 1400, height: 900 },
+  { name: "security-tooltip", steps: "nav:security;css:.sec-tiles>li:nth-child(3) .sec-perf>.sec-tip{display:flex}", width: 900, height: 560, scheme: "dark" },
   { name: "tabs", steps: "", width: 900, height: 560 },
   { name: "tabs", steps: "", width: 900, height: 560, scheme: "dark" },
   { name: "tabs-standard-user", steps: "", width: 900, height: 560, elevated: 0 },
@@ -162,6 +195,11 @@ export const AUDITS = [
   { page: "drivers", widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-storage", steps: "nav:storage", widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-storage-scan", steps: `nav:storage;${SCAN};wait:1500`, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-network", steps: NET, fast: 20, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-network-virtual", steps: NET_VIRTUAL, fast: 20, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-security", steps: "nav:security", widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-security-detail", steps: `nav:security;click:${tile(1, ".sec-tile-head")}`, widths: [1400, 1100, 900, 640], height: 720 },
+  { name: "audit-security-dialog", steps: SEC_DIALOG, widths: [1400, 1100, 900, 640], height: 720 },
   { name: "audit-cleanup", steps: "nav:cleanup", widths: [1400, 1100, 900, 640], height: 720 },
   {
     name: "audit-cleanup-analyzed",
