@@ -4,6 +4,10 @@ All notable changes to Optimizer are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- Services page: list every Windows service, search and sort it, and start, stop, restart or change its startup type from the right-click menu.
+
 ## [0.8.3] - 2026-12-15
 
 ### Changed

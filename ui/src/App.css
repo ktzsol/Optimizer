@@ -2800,3 +2800,217 @@ td.sel {
   width: 1%;
   padding-right: 0;
 }
+
+/* ---- Services page ---------------------------------------------------------------------------------------------- */
+
+/* No overflow here: it would break the sticky header and, with container-type, a fixed child needs a portal (ContextMenu). */
+.svc-wrap {
+  container-type: inline-size;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.svc-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.svc-table th,
+.svc-table td {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
+.svc-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.svc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.svc-table thead th:first-child {
+  border-top-left-radius: 7px;
+}
+
+.svc-table thead th:last-child {
+  border-top-right-radius: 7px;
+}
+
+.svc-table col.svc-c-display {
+  width: 28%;
+}
+
+.svc-table col.svc-c-name {
+  width: 16%;
+}
+
+.svc-table col.svc-c-pid {
+  width: 72px;
+}
+
+.svc-table col.svc-c-status {
+  width: 140px;
+}
+
+.svc-table col.svc-c-start {
+  width: 190px;
+}
+
+.svc-cell-flex {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.svc-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svc-cell-flex .chip {
+  flex: none;
+  margin-left: 6px;
+}
+
+.svc-row {
+  cursor: default;
+}
+
+.svc-row:hover,
+.svc-row.open {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.svc-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.svc-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.svc-dot.running {
+  background: var(--low);
+}
+
+.svc-dot.pending {
+  background: var(--medium);
+}
+
+.svc-table td.svc-warn {
+  color: var(--medium);
+}
+
+.svc-footer {
+  margin: 8px 0 0;
+}
+
+@container (max-width: 1000px) {
+  .svc-c-desc {
+    display: none;
+  }
+}
+
+@container (max-width: 720px) {
+  .svc-c-name,
+  .svc-c-pid {
+    display: none;
+  }
+
+  .svc-table col.svc-c-display {
+    width: auto;
+  }
+}
+
+@container (max-width: 420px) {
+  .svc-table col.svc-c-status {
+    width: 110px;
+  }
+
+  .svc-table col.svc-c-start {
+    width: 120px;
+  }
+}
+
+/* ---- Context menu (rendered into document.body) ------------------------------------------------------------------ */
+
+.ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 200px;
+  max-width: calc(100vw - 8px);
+  padding: 4px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+  outline: none;
+}
+
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 5px;
+  cursor: default;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.ctx-item:hover:not(.disabled),
+.ctx-item:focus {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+}
+
+.ctx-item.disabled {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.ctx-check {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  color: var(--accent);
+}
+
+.ctx-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+
+.ctx-heading {
+  padding: 4px 10px 2px 28px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ctx-note {
+  padding: 4px 10px 4px 28px;
+  font-size: 12px;
+  color: var(--muted);
+}

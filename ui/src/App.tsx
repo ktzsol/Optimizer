@@ -3,6 +3,7 @@ import { commands, type AppSettings, type StoreHealth } from "./bindings";
 import Dashboard from "./pages/Dashboard";
 import Processes from "./pages/Processes";
 import Startup from "./pages/Startup";
+import Services from "./pages/Services";
 import Setup from "./pages/Setup";
 import Specs from "./pages/Specs";
 import Usb from "./pages/Usb";
@@ -150,6 +151,7 @@ function App() {
         )}
         {page === "processes" && <Processes elevated={elevated} />}
         {page === "startup" && <Startup />}
+        {page === "services" && <Services />}
         {/* Setup, Tweaks and Interrupts stay mounted after the first visit so an apply in progress survives switching pages. */}
         {visited.has("setup") && (
           <div hidden={page !== "setup"}>

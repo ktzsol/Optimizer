@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-service-start-type"
+description = "Enables the set_service_start_type command without any pre-configured scope."
+commands.allow = ["set_service_start_type"]
+
+[[permission]]
+identifier = "deny-set-service-start-type"
+description = "Denies the set_service_start_type command without any pre-configured scope."
+commands.deny = ["set_service_start_type"]

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
-    ScanProgress, ScanSummary, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
+    ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
     DiskDetail, DramTimings, LegalDoc, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
 };
 use interrupts::{InterruptsContext, InterruptsService};
@@ -146,6 +146,41 @@ pub async fn scan_startup(service: State<'_, Arc<StartupService>>) -> Result<Sta
     let service = Arc::clone(&service);
     let elevated = elevation::is_elevated();
     blocking(move || service.scan(elevated)).await?
+}
+
+/// Every Win32 service Windows reports, with its status and startup type. Read-only; no administrator rights needed.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_services(service: State<'_, Arc<StartupService>>) -> Result<ServicesList, AppError> {
+    let service = Arc::clone(&service);
+    let elevated = elevation::is_elevated();
+    blocking(move || service.list_services(elevated)).await?
+}
+
+/// Starts, stops or restarts one service and returns its new row. Never stops dependent services.
+#[tauri::command]
+#[specta::specta]
+pub async fn control_service(
+    service: State<'_, Arc<StartupService>>,
+    name: String,
+    action: ServiceAction,
+) -> Result<ServiceInfo, AppError> {
+    let service = Arc::clone(&service);
+    let elevated = elevation::is_elevated();
+    blocking(move || service.service_action(&name, action, elevated)).await?
+}
+
+/// Changes a service's startup type. Refused while a tweak that owns the service is applied.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_service_start_type(
+    service: State<'_, Arc<StartupService>>,
+    name: String,
+    start_type: StartTypeChoice,
+) -> Result<ServiceInfo, AppError> {
+    let service = Arc::clone(&service);
+    let elevated = elevation::is_elevated();
+    blocking(move || service.set_service_start_type(&name, start_type, elevated)).await?
 }
 
 /// Every lettered volume with its size and free space.

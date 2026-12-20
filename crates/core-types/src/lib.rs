@@ -20,6 +20,7 @@ mod install_media;
 mod interrupts;
 mod network;
 mod process;
+mod services;
 mod settings;
 mod setup;
 mod specs;
@@ -65,6 +66,7 @@ pub use storage::{
     DefragState, DefragStatus, DriveInfo, DriveKind, DriveMedia, ExtensionStat, LargeFile, NodeChildren, NodeKind, RecycleOutcome,
     RevealTarget, ScanProgress, ScanState, ScanSummary, TreeNode,
 };
+pub use services::{ServiceAction, ServiceInfo, ServiceStartType, ServiceStatus, ServicesList, StartTypeChoice};
 pub use startup::{BulkToggleResult, JournalEntry, StartupEntry, StartupScan, StartupScope, StartupSource, StartupState};
 
 use serde::{Deserialize, Serialize};

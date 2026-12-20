@@ -236,7 +236,7 @@ assert.equal(layout[0].kind, "monitor");
 assert.equal(layout[3].kind, "page");
 assert.deepEqual(
   layout.slice(5).map(slotKey),
-  ["setup", "updates", "cleanup", "startup", "processes", "tweaks", "usb", "interrupts", "settings"].map((id) => `${id}/1x1`),
+  ["setup", "updates", "cleanup", "startup", "processes", "tweaks", "services", "usb", "interrupts", "settings"].map((id) => `${id}/1x1`),
 );
 assert.deepEqual(
   layout.flatMap((s) => (s.kind === "page" ? [s.page.id] : [])).sort(),

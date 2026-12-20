@@ -9,6 +9,7 @@ pub mod profile;
 pub mod raw;
 pub mod scan;
 pub mod service;
+pub mod services;
 pub mod sources;
 pub mod svc;
 pub mod toggle;

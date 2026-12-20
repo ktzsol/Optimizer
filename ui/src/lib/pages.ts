@@ -10,6 +10,7 @@ export type Page =
   | "processes"
   | "security"
   | "tweaks"
+  | "services"
   | "usb"
   | "interrupts"
   | "settings";
@@ -39,6 +40,7 @@ export const PAGES: PageMeta[] = [
   { id: "network", group: "system", label: "Network", description: "Adapters, link speed, addresses and live traffic." },
   { id: "security", group: "system", label: "Security", description: "Windows protections and whether they are on." },
   { id: "tweaks", group: "system", label: "Tweaks", description: "Apply a preset, or apply and undo single Windows tweaks." },
+  { id: "services", group: "advanced", label: "Services", description: "Every Windows service: start, stop or change how it starts." },
   { id: "usb", group: "advanced", label: "USB", description: "USB controllers, devices and polling rates." },
   { id: "interrupts", group: "advanced", label: "Interrupts", description: "Device interrupt modes and CPU affinity." },
   { id: "settings", group: "app", label: "Settings", description: "App info, network hosts and legal documents." },

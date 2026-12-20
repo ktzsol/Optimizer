@@ -180,12 +180,37 @@ impl StartupService {
         applied.then(|| format!("Managed by the tweak “{title}”, which is applied. Undo it on the Tweaks page to change this here."))
     }
 
+    /// The owned target a service name resolves to: the name itself, or for a per-user instance (`name_1a2b3`) the
+    /// template it was cloned from. Only names that look like an instance fall back to the template.
+    fn owned_service_target(&self, name: &str) -> Option<ToggleTarget> {
+        let owners = self.owners.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let exact = ToggleTarget::Service { name: name.to_owned() };
+        if owners.lookup(&exact).is_some() {
+            return Some(exact);
+        }
+        let template = crate::services::template_name(name, crate::services::looks_like_instance(name))?;
+        let target = ToggleTarget::Service { name: template.to_owned() };
+        owners.lookup(&target).is_some().then_some(target)
+    }
+
+    /// The title of the tweak that owns this service (applied or not); None if it has no owner.
+    pub(crate) fn service_owner(&self, name: &str) -> Option<String> {
+        let target = self.owned_service_target(name)?;
+        let owners = self.owners.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        owners.lookup(&target).map(str::to_owned)
+    }
+
+    /// [`Self::owner_block`] for a service by name; the message is exactly the same.
+    pub(crate) fn service_owner_block(&self, name: &str) -> Option<String> {
+        self.owner_block(&self.owned_service_target(name)?)
+    }
+
     /// A counter that changes whenever this service may have changed a startup item or re-scanned.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
     }
 
-    fn bump(&self) {
+    pub(crate) fn bump(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 

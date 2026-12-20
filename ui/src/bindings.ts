@@ -17,6 +17,12 @@ export const commands = {
 	 *  new or changed since the app last looked. Read-only.
 	 */
 	scanStartup: () => __TAURI_INVOKE<StartupScan>("scan_startup"),
+	/**  Every Win32 service Windows reports, with its status and startup type. Read-only; no administrator rights needed. */
+	listServices: () => __TAURI_INVOKE<ServicesList>("list_services"),
+	/**  Starts, stops or restarts one service and returns its new row. Never stops dependent services. */
+	controlService: (name: string, action: ServiceAction) => __TAURI_INVOKE<ServiceInfo>("control_service", { name, action }),
+	/**  Changes a service's startup type. Refused while a tweak that owns the service is applied. */
+	setServiceStartType: (name: string, startType: StartTypeChoice) => __TAURI_INVOKE<ServiceInfo>("set_service_start_type", { name, startType }),
 	/**
 	 *  Enables or disables one startup entry from the last scan. Only the id crosses IPC: the
 	 *  backend resolves everything else itself, re-checks the entry, and journals the change. Returns every
@@ -1195,6 +1201,42 @@ export type SecurityStatus = {
 	hardwareFix: HardwareFix | null,
 };
 
+export type ServiceAction = "start" | "stop" | "restart";
+
+export type ServiceInfo = {
+	/**  The key name, e.g. `cbdhsvc_8cf16`. */
+	name: string,
+	displayName: string,
+	/**  None when the service has no description or it can't be read. */
+	description: string | null,
+	status: ServiceStatus,
+	/**  Some only while the service has a process. */
+	pid: number | null,
+	startType: ServiceStartType,
+	/**  The service accepts a stop control. */
+	canStop: boolean,
+	/**  A per-user instance of a user-service template. */
+	userInstance: boolean,
+	/**  Title of the tweak that owns this service (whether or not it is applied). */
+	managedBy: string | null,
+	/**  Set while the owning tweak is applied: why the start type can't be changed here. */
+	startTypeBlockedReason: string | null,
+};
+
+/**  How a service starts, as the Service Control Manager reports it. */
+export type ServiceStartType = "boot" | "system" | "automatic" | "automaticDelayed" | "manual" | "disabled" | 
+/**  The configuration could not be read. */
+"unknown";
+
+/**  `dwCurrentState` of a Win32 service. */
+export type ServiceStatus = "stopped" | "startPending" | "stopPending" | "running" | "continuePending" | "pausePending" | "paused" | "unknown";
+
+export type ServicesList = {
+	services: ServiceInfo[],
+	/**  Whether the app runs with administrator rights (start, stop and changes need it). */
+	elevated: boolean,
+};
+
 /**  Everything the Setup page needs to render. */
 export type SetupOverview = {
 	profiles: SetupProfile[],
@@ -1251,6 +1293,9 @@ export type SignatureStatus =
 "packaged" | 
 /**  Couldn't be checked (path unreadable, file gone, API error). */
 "unknown";
+
+/**  The four start types the Services page may set. */
+export type StartTypeChoice = "automatic" | "automaticDelayed" | "manual" | "disabled";
 
 export type StartupEntry = {
 	/**  Stable across scans and reboots (SHA-256 prefix of source, scope, location and name). */
