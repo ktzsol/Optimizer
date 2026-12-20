@@ -8,8 +8,8 @@ use store::{BaselineRow, RestoredRow, SharedStore, Store};
 use crate::backend::Backend;
 use crate::detect::{default_val_for, read_val, read_val_at, scope_schemes};
 use crate::model::{
-    AppxCurrent, MmAgentCurrent, SYSMAIN_OFF, AudioEffect, AudioEndpoint, CapabilityCurrent, DisplaySaved, FeatureCurrent, Hive, MAX_SAVED_PLANS, NicSaved, NicValue, Op, Original, PLAN_ULTIMATE, PlanValue, PowerCurrent, RegCurrent, SchemeCurrent, TaskCurrent, WcgCurrent,
-    StartupItem, Tweak, Val, plan_schemes, satisfies,
+    AppxCurrent, MmAgentCurrent, ServiceCurrent, SYSMAIN_OFF, AudioEffect, AudioEndpoint, CapabilityCurrent, DisplaySaved, FeatureCurrent, Hive, MAX_SAVED_PLANS, NicSaved, NicValue, Op, Original, PLAN_ULTIMATE, PlanValue, PowerCurrent, RegCurrent, SchemeCurrent, TaskCurrent, WcgCurrent,
+    StartupItem, StartType, Tweak, Val, fmt_service, plan_schemes, satisfies,
 };
 
 /// A user right can only be read with administrator rights; without them nothing is saved or written.
@@ -46,7 +46,16 @@ fn with_store<T>(store: &SharedStore, f: impl FnOnce(&Store) -> store::Result<T>
 pub fn write_val(backend: &dyn Backend, op: &Op, value: &Val) -> Result<(), String> {
     match (op, value) {
         (Op::Reg { hive, path, name, .. }, Val::Reg(v)) => backend.write_reg(*hive, path, name, v),
-        (Op::Service { name, .. }, Val::Service(s)) => backend.write_service(name, s),
+        (Op::Service { name, .. }, Val::Service(s)) => {
+            backend.write_service(name, s)?;
+            // Windows can accept a service change and not apply it: what it reports now must be what was asked.
+            let actual = backend.read_service(name)?;
+            if actual == *s {
+                Ok(())
+            } else {
+                Err(format!("Windows didn't change the start type; it reads {}", fmt_service(actual)))
+            }
+        }
         (Op::MmAgent { .. }, Val::MmAgent(MmAgentCurrent::Set(s))) => backend.write_mmagent(*s),
         (Op::Task { path, .. }, Val::Task(TaskCurrent::Enabled(enabled))) => backend.write_task(path, *enabled),
         // Every plan the op covers that has the setting and doesn't hold the value yet.
@@ -170,6 +179,19 @@ fn write_startup_ids(backend: &dyn Backend, current: &[StartupItem], ids: &[Stri
             Some((_, Err(e))) => failed.push(format!("{}: {e}", name_of(id))),
             None => failed.push(format!("{}: no result", name_of(id))),
         }
+    }
+    // Windows can report a switch done and not keep it: check what the Startup service reads now.
+    if failed.is_empty() {
+        let fresh = backend.read_startup_profile_fresh()?;
+        let mut kept: Vec<String> = Vec::new();
+        for id in switched {
+            if fresh.iter().any(|i| i.id == id && i.enabled != enabled) {
+                failed.push(format!("{}: Windows didn't change it", name_of(&id)));
+            } else {
+                kept.push(id);
+            }
+        }
+        switched = kept;
     }
     if failed.is_empty() {
         return Ok(());
@@ -533,8 +555,60 @@ fn stopping_sysmain_again(backend: &dyn Backend, tweak: &Tweak, inner: impl FnOn
     outcome
 }
 
+/// The services the tweak sets to Disabled.
+fn disabled_service_names(tweak: &Tweak) -> impl Iterator<Item = &'static str> {
+    tweak.ops.iter().filter_map(|op| match op {
+        Op::Service { name, set: StartType::Disabled, .. } => Some(*name),
+        _ => None,
+    })
+}
+
+/// Runs `inner`, then stops every service the tweak sets to Disabled that is disabled now but still running.
+/// It acts on a changed run and on "Already applied." alike. A service that won't stop is a note, not a failure.
+fn stopping_disabled_services(backend: &dyn Backend, tweak: &Tweak, inner: impl FnOnce() -> RunOutcome) -> RunOutcome {
+    let mut outcome = inner();
+    if !outcome.ok {
+        return outcome;
+    }
+    for name in disabled_service_names(tweak) {
+        if backend.read_service(name) == Ok(ServiceCurrent::Start(StartType::Disabled))
+            && backend.service_running(name) == Ok(true)
+            && let Err(e) = backend.stop_service(name)
+        {
+            outcome.notes.push(format!("{name} is disabled but still running until the next restart: {e}"));
+        }
+    }
+    outcome
+}
+
+/// Runs `inner`, then starts again every service this run took from Disabled back to an automatic start type
+/// (a Disabled service is stopped by apply, so undoing the tweak should bring it back). A service that wasn't
+/// Disabled before, or isn't automatic now, is left as it is.
+fn starting_enabled_services(backend: &dyn Backend, tweak: &Tweak, inner: impl FnOnce() -> RunOutcome) -> RunOutcome {
+    let was_disabled: Vec<&'static str> = disabled_service_names(tweak)
+        .filter(|name| backend.read_service(name) == Ok(ServiceCurrent::Start(StartType::Disabled)))
+        .collect();
+    let mut outcome = inner();
+    if !outcome.ok {
+        return outcome;
+    }
+    for name in was_disabled {
+        if matches!(
+            backend.read_service(name),
+            Ok(ServiceCurrent::Start(StartType::Auto | StartType::AutoDelayed))
+        ) && backend.service_running(name) == Ok(false)
+            && let Err(e) = backend.start_service(name)
+        {
+            outcome.notes.push(format!("{name} couldn't be started now; it starts at the next restart: {e}"));
+        }
+    }
+    outcome
+}
+
 pub fn apply(backend: &dyn Backend, store: &SharedStore, tweak: &Tweak, now: u64) -> RunOutcome {
-    stopping_sysmain_again(backend, tweak, || apply_inner(backend, store, tweak, now))
+    stopping_disabled_services(backend, tweak, || {
+        stopping_sysmain_again(backend, tweak, || apply_inner(backend, store, tweak, now))
+    })
 }
 
 fn apply_inner(backend: &dyn Backend, store: &SharedStore, tweak: &Tweak, now: u64) -> RunOutcome {
@@ -945,7 +1019,9 @@ fn merge_power_baseline(store: &SharedStore, op: &Op, before: &Val) -> Result<()
 }
 
 pub fn revert(backend: &dyn Backend, store: &SharedStore, tweak: &Tweak, now: u64) -> RunOutcome {
-    stopping_sysmain_again(backend, tweak, || revert_inner(backend, store, tweak, now))
+    starting_enabled_services(backend, tweak, || {
+        stopping_sysmain_again(backend, tweak, || revert_inner(backend, store, tweak, now))
+    })
 }
 
 fn revert_inner(backend: &dyn Backend, store: &SharedStore, tweak: &Tweak, now: u64) -> RunOutcome {
@@ -1766,6 +1842,115 @@ b"]}}"#).is_err());
         assert!(revert(&fake, &store, &t, 2).ok);
         assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::AutoDelayed));
         assert_eq!(fake.task(r"\T\One"), crate::model::TaskCurrent::Enabled(true));
+    }
+
+    fn svc_tweak() -> Tweak {
+        test_tweak("ui.t", vec![Op::Service { name: "Svc", set: StartType::Disabled, default: StartType::Auto }])
+    }
+
+    #[test]
+    fn service_write_that_windows_does_not_take_fails_and_rolls_back() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        let svc = Op::Service { name: "Svc", set: StartType::Disabled, default: StartType::Auto };
+        let t = test_tweak("ui.t", vec![test_dword("P", "V", 1, None), svc]);
+        fake.set_reg(HKCU, "P", "V", RegCurrent::Dword(0));
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Manual));
+        fake.ignore_service_writes("Svc");
+        let out = apply(&fake, &store, &t, 1);
+        assert!(!out.ok, "{}", out.message);
+        assert!(out.message.contains("didn't change the start type"), "{}", out.message);
+        assert!(out.message.ends_with("rolled back"), "{}", out.message);
+        assert_eq!(fake.reg(HKCU, "P", "V"), RegCurrent::Dword(0));
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Manual));
+        assert_eq!(saved(&store, &t.ops[0]), None);
+        assert_eq!(saved(&store, &t.ops[1]), None);
+        assert_eq!(baseline_count(&store), 0);
+    }
+
+    #[test]
+    fn disabling_a_running_service_stops_it() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Manual));
+        fake.set_service_running("Svc", true);
+        let out = apply(&fake, &store, &svc_tweak(), 1);
+        assert!(out.ok && out.changed, "{}", out.message);
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Disabled));
+        assert!(!fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().any(|c| c == "stop_service:Svc"), "{:?}", fake.calls());
+        assert!(out.notes.is_empty(), "{:?}", out.notes);
+    }
+
+    #[test]
+    fn a_service_that_will_not_stop_is_a_note_not_a_failure() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Manual));
+        fake.set_service_running("Svc", true);
+        fake.fail_service_stop("Svc");
+        let out = apply(&fake, &store, &svc_tweak(), 1);
+        assert!(out.ok, "{}", out.message);
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Disabled));
+        assert!(out.notes.iter().any(|n| n.contains("still running until the next restart")), "{:?}", out.notes);
+    }
+
+    #[test]
+    fn reapplying_stops_a_disabled_service_that_still_runs() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Disabled));
+        fake.set_service_running("Svc", true);
+        let out = apply(&fake, &store, &svc_tweak(), 1);
+        assert_eq!((out.ok, out.changed, out.message.as_str()), (true, false, "Already applied."));
+        assert!(!fake.service_is_running("Svc"));
+    }
+
+    #[test]
+    fn a_missing_service_is_not_stopped() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        let out = apply(&fake, &store, &svc_tweak(), 1);
+        assert!(out.ok && out.notes.is_empty(), "{} {:?}", out.message, out.notes);
+        assert!(fake.calls().iter().all(|c| !c.starts_with("stop_service")));
+    }
+
+    #[test]
+    fn revert_starts_an_automatic_service_again() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Auto));
+        fake.set_service_running("Svc", true);
+        assert!(apply(&fake, &store, &svc_tweak(), 1).ok);
+        assert!(!fake.service_is_running("Svc"));
+        let back = revert(&fake, &store, &svc_tweak(), 2);
+        assert!(back.ok && back.changed, "{}", back.message);
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Auto));
+        assert!(fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().any(|c| c == "start_service:Svc"));
+
+        // A service that was Manual is not started by the revert.
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Manual));
+        fake.set_service_running("Svc", true);
+        assert!(apply(&fake, &store, &svc_tweak(), 1).ok);
+        assert!(revert(&fake, &store, &svc_tweak(), 2).ok);
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Manual));
+        assert!(!fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().all(|c| !c.starts_with("start_service")), "{:?}", fake.calls());
+
+        // An automatic service that is stopped and that this revert didn't change stays stopped.
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Auto));
+        fake.set_service_running("Svc", false);
+        assert!(revert(&fake, &store, &svc_tweak(), 1).ok);
+        assert!(!fake.service_is_running("Svc"));
+        assert!(fake.calls().iter().all(|c| !c.starts_with("start_service")), "{:?}", fake.calls());
+    }
+
+    #[test]
+    fn a_revert_that_windows_does_not_take_is_an_error() {
+        let (fake, store) = (FakeBackend::default(), new_store());
+        fake.set_service("Svc", ServiceCurrent::Start(StartType::Auto));
+        assert!(apply(&fake, &store, &svc_tweak(), 1).ok);
+        fake.ignore_service_writes("Svc");
+        let back = revert(&fake, &store, &svc_tweak(), 2);
+        assert!(!back.ok && back.message.contains("didn't change the start type"), "{}", back.message);
+        assert_eq!(fake.service("Svc"), ServiceCurrent::Start(StartType::Disabled));
     }
 
     #[test]
@@ -3211,6 +3396,20 @@ b".into()));
         }
 
         #[test]
+        fn startup_profile_write_that_does_not_stick_fails() {
+            let (fake, store) = (FakeBackend::default(), new_store());
+            fake.add_startup(A, "A", true);
+            fake.add_startup(B, "B", true);
+            fake.ignore_startup_writes();
+            let out = apply(&fake, &store, &tweak(), 1);
+            assert!(!out.ok, "{}", out.message);
+            assert!(out.message.contains("A: Windows didn't change it"), "{}", out.message);
+            assert!(out.message.contains("B: Windows didn't change it"), "{}", out.message);
+            assert_eq!(on(&fake), [true, true]);
+            assert_eq!(baseline_count(&store), 0);
+        }
+
+        #[test]
         fn apply_then_revert_touches_only_what_the_tweak_switched() {
             let (fake, store) = (FakeBackend::default(), new_store());
             fake.add_startup(A, "A", true);
@@ -3490,6 +3689,21 @@ b".into()));
             assert_eq!(fake.mmagent(), MMAGENT_WINDOWS_DEFAULT);
             assert_eq!(fake.service("SysMain"), ServiceCurrent::Start(StartType::Auto));
             assert!(store.lock().unwrap().baseline_all().unwrap().is_empty());
+        }
+
+        #[test]
+        fn turning_off_sysmain_stops_it_and_undoing_starts_it() {
+            let (fake, store) = setup(StartType::Auto);
+            assert!(fake.sysmain_running());
+            let out = apply(&fake, &store, sysmain_off(), 1);
+            assert!(out.ok && out.changed, "{}", out.message);
+            assert_eq!(fake.service("SysMain"), ServiceCurrent::Start(StartType::Disabled));
+            assert!(!fake.sysmain_running());
+            assert!(fake.calls().iter().any(|c| c == "stop_service:SysMain"), "{:?}", fake.calls());
+            let back = revert(&fake, &store, sysmain_off(), 2);
+            assert!(back.ok && back.changed, "{}", back.message);
+            assert_eq!(fake.service("SysMain"), ServiceCurrent::Start(StartType::Auto));
+            assert!(fake.sysmain_running());
         }
 
         #[test]

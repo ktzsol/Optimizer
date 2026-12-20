@@ -888,3 +888,154 @@ fn mmagent_keep_compression_apply_and_undo() {
     assert_eq!(RealBackend.read_service("SysMain").unwrap(), start_at_test_start);
     assert!(baselines_empty(&s));
 }
+
+/// Starts a service again on drop when it was running before the test. Declared before the `ServiceGuard` of the
+/// same service so it drops after it: the start type is back first, then the service is started.
+struct RunningGuard {
+    name: &'static str,
+    was_running: bool,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        let b = RealBackend;
+        if self.was_running
+            && b.service_running(self.name) == Ok(false)
+            && let Err(e) = b.start_service(self.name)
+        {
+            eprintln!("starting service {} again failed: {e}", self.name);
+        }
+    }
+}
+
+/// The text of `sc.exe <verb> <name>`.
+fn sc_output(verb: &str, name: &str) -> String {
+    let out = std::process::Command::new("sc.exe").args([verb, name]).output().expect("run sc.exe");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The line of `text` that contains `key`, trimmed.
+fn sc_line(text: &str, key: &str) -> String {
+    text.lines().find(|l| l.contains(key)).map_or_else(|| format!("{key}: (no such line)"), |l| l.trim().to_owned())
+}
+
+/// The raw `Start` value of a service in the registry, read without the app's own code.
+fn service_start_value(name: &str) -> u32 {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(format!(r"SYSTEM\CurrentControlSet\Services\{name}"), KEY_READ | KEY_WOW64_64KEY)
+        .and_then(|k| k.get_value::<u32, _>("Start"))
+        .expect("read the service's Start value")
+}
+
+/// Prints what `sc.exe` and the registry say about `name`, and returns (qc text, query text, Start value).
+fn report_service(stage: &str, name: &str) -> (String, String, u32) {
+    let (qc, query, start) = (sc_output("qc", name), sc_output("query", name), service_start_value(name));
+    eprintln!("{stage}: {} | {} | registry Start = {start}", sc_line(&qc, "START_TYPE"), sc_line(&query, "STATE"));
+    (qc, query, start)
+}
+
+/// Asserts that Windows itself reports the service as disabled and stopped.
+fn assert_disabled_and_stopped(stage: &str, name: &str) {
+    let (qc, query, start) = report_service(stage, name);
+    assert!(qc.contains("DISABLED"), "{stage}: sc qc says {}", sc_line(&qc, "START_TYPE"));
+    assert!(query.contains("STOPPED"), "{stage}: sc query says {}", sc_line(&query, "STATE"));
+    assert_eq!(start, 4, "{stage}: registry Start");
+}
+
+#[test]
+#[ignore = "changes real machine settings and restores them; run from an elevated shell with `npm run test:elevated`"]
+fn whesvc_tweak_disables_and_stops_it() {
+    require_elevated();
+    const NAME: &str = "whesvc";
+    let original = RealBackend.read_service(NAME).unwrap();
+    if original == ServiceCurrent::NotPresent {
+        eprintln!("skipped: service {NAME} is not present");
+        return;
+    }
+    let was_running = crate::svc::is_running(NAME).unwrap();
+    // Dropped in reverse order: the start type goes back first, then the service is started if it ran before.
+    let _running = RunningGuard { name: NAME, was_running };
+    let _guard = ServiceGuard { name: NAME, original };
+    let t = catalog::find("privacy.health_experiences_off").unwrap();
+    let s = store();
+    report_service("before", NAME);
+
+    let out = apply(&RealBackend, &s, t, 1);
+    assert!(out.ok, "{}", out.message);
+    assert_disabled_and_stopped("after apply", NAME);
+
+    let out = revert(&RealBackend, &s, t, 2);
+    assert!(out.ok, "{}", out.message);
+    assert_eq!(RealBackend.read_service(NAME).unwrap(), original);
+    if was_running && matches!(original, ServiceCurrent::Start(StartType::Auto | StartType::AutoDelayed)) {
+        assert_eq!(RealBackend.service_running(NAME), Ok(true), "the revert starts the service again");
+    }
+    report_service("after revert", NAME);
+}
+
+/// Applies each setup preset that holds the whesvc tweak through the same plan and run path as the Tweaks page, but
+/// only when whesvc is the one change the preset would make on this PC. Applying a whole preset would change many
+/// real settings that this test cannot put back, so on any other PC state it prints the ids it would change and
+/// skips that preset.
+#[test]
+#[ignore = "changes real machine settings and restores them; run from an elevated shell with `npm run test:elevated`"]
+fn presets_disable_whesvc_when_only_it_would_change() {
+    use core_types::{TweakAction, TweakChange};
+
+    require_elevated();
+    const NAME: &str = "whesvc";
+    const ID: &str = "privacy.health_experiences_off";
+    let original = RealBackend.read_service(NAME).unwrap();
+    if original == ServiceCurrent::NotPresent {
+        eprintln!("skipped: service {NAME} is not present");
+        return;
+    }
+    let was_running = crate::svc::is_running(NAME).unwrap();
+    let _running = RunningGuard { name: NAME, was_running };
+    let _guard = ServiceGuard { name: NAME, original };
+    let ctx = crate::TweaksContext {
+        elevated: true,
+        other_account: startup::account::elevated_as_different_account(),
+        build: crate::system::os_build(),
+    };
+    let backup_dir = std::env::temp_dir().join(format!("optimizer-preset-test-{}", std::process::id()));
+
+    let overview = setup::overview();
+    let profiles: Vec<_> = overview.profiles.iter().filter(|p| p.tweak_ids.iter().any(|id| id == ID)).collect();
+    assert!(!profiles.is_empty(), "no setup preset holds {ID}");
+    for profile in profiles {
+        let service = crate::TweaksService::new(store(), backup_dir.clone());
+        let mut ids: Vec<&String> = Vec::new();
+        for id in &profile.tweak_ids {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let changes: Vec<TweakChange> = ids.iter().map(|id| TweakChange { id: (*id).clone(), action: TweakAction::Apply }).collect();
+        let plan = service.plan(&ctx, changes, core_types::unix_now()).unwrap();
+        // Every item without a skip reason runs, so this is the strictest guard the plan allows.
+        let would_change: Vec<&str> = plan.items.iter().filter(|i| i.skip_reason.is_none()).map(|i| i.id.as_str()).collect();
+        if would_change != [ID] {
+            eprintln!("skipped preset {}: it would change {would_change:?}, not only {ID}", profile.id);
+            continue;
+        }
+
+        // Like the Tweaks page, which plans only what is not applied yet: the already-applied tweaks of the preset
+        // are left out of the run (re-applying one would stop a disabled service that still runs, and this test
+        // can't put that back).
+        let only = vec![TweakChange { id: ID.to_owned(), action: TweakAction::Apply }];
+        let plan = service.plan(&ctx, only, core_types::unix_now()).unwrap();
+        let result = service.run(&ctx, &plan.plan_id, false, core_types::unix_now()).unwrap();
+        let item = result.items.iter().find(|i| i.id == ID).expect("the run reports the tweak");
+        assert!(item.ok && !item.skipped, "preset {}: {item:?}", profile.id);
+        assert_disabled_and_stopped(&format!("preset {} applied", profile.id), NAME);
+
+        let undo = service.plan(&ctx, vec![TweakChange { id: ID.to_owned(), action: TweakAction::Revert }], core_types::unix_now()).unwrap();
+        let back = service.run(&ctx, &undo.plan_id, false, core_types::unix_now()).unwrap();
+        let item = back.items.iter().find(|i| i.id == ID).expect("the undo reports the tweak");
+        assert!(item.ok && !item.skipped, "preset {} undo: {item:?}", profile.id);
+        assert_eq!(RealBackend.read_service(NAME).unwrap(), original, "preset {} undo", profile.id);
+        report_service(&format!("preset {} undone", profile.id), NAME);
+    }
+    let _ = std::fs::remove_dir_all(&backup_dir);
+}

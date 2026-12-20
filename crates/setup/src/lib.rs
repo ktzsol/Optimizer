@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn advanced_covers_groups() {
         let p = profiles::PROFILES.iter().find(|p| p.id == "advanced").unwrap();
-        assert_eq!(p.tweak_ids.len(), 97);
+        assert_eq!(p.tweak_ids.len(), 98);
         let have: HashSet<&str> = p.tweak_ids.iter().copied().collect();
         for id in ["performance.usb_selective_suspend_off", "performance.pcie_aspm_off", "gaming.refresh_rate_max", "network.nic_power_saving_off", "network.nic_keep_powered", "network.nic_buffers_max", "network.nic_rss_max", "network.nic_flow_control_off", "network.nic_checksum_offload_on", "network.nic_speed_duplex_auto", "network.nic_jumbo_frames_off", "performance.audio_enhancements_off", "performance.voice_focus_off", "ui.lock_screen_spotlight_off"] {
             assert!(have.contains(id), "missing {id}");
@@ -130,7 +130,7 @@ mod tests {
     fn normal_is_a_subset_of_advanced() {
         let normal = profiles::PROFILES.iter().find(|p| p.id == "normal").unwrap();
         let advanced = profiles::PROFILES.iter().find(|p| p.id == "advanced").unwrap();
-        assert_eq!(normal.tweak_ids.len(), 69);
+        assert_eq!(normal.tweak_ids.len(), 70);
         const ADVANCED_ONLY: [&str; 28] = [
             "privacy.online_speech",
             "privacy.start_web_search",
@@ -171,7 +171,7 @@ mod tests {
             assert!(normal.tweak_ids.contains(id) || ADVANCED_ONLY.contains(id), "{id} is in neither normal nor the advanced-only list");
         }
         assert_eq!(normal.tweak_ids.len() + ADVANCED_ONLY.len(), advanced.tweak_ids.len());
-        assert_eq!(advanced.tweak_ids.len(), 97);
+        assert_eq!(advanced.tweak_ids.len(), 98);
     }
 
     #[test]

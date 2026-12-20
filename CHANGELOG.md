@@ -4,6 +4,10 @@ All notable changes to Optimizer are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- Tweaks: both setup presets now disable Windows Health and Optimized Experiences (`whesvc`), which stayed enabled before. Service tweaks now check that Windows took the change, and a service a tweak disables is stopped right away; undoing the tweak starts it again.
+
 ## [0.8.3] - 2026-12-15
 
 ### Changed

@@ -53,3 +53,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+# For the elevated preset test only: setup reaches tweaks only through its own dev-dependencies, so this is no cycle.
+setup = { path = "../setup" }
