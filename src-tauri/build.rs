@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "cpu_topology",
     "cpu_details",
     "memory_details",
+    "gpu_details",
     "usb_topology",
     "network_status",
     "ethernet_settings",

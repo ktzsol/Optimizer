@@ -258,3 +258,30 @@ pub struct ModuleTemp {
     pub smbus_address: u8,
     pub temp_c: f32,
 }
+
+/// Live sensor readings of one hardware GPU for the GPU detail view. Every value is `None` when the driver or the
+/// vendor library doesn't report it, never 0 for "unknown". A fan at 0 RPM / 0 % is a real reading when the source
+/// signals support (NVML success, ADL `supported`, IGCL `bSupported`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuSensors {
+    /// DXGI adapter description.
+    pub name: Option<String>,
+    /// PCI ids as in `GpuSpecs`, for matching.
+    pub vendor_id: Option<u32>,
+    pub device_id: Option<u32>,
+    pub subsys_id: Option<u32>,
+    pub pci_bus: Option<u32>,
+    pub pci_device: Option<u32>,
+    pub pci_function: Option<u32>,
+    /// GPU (edge) temperature in °C: Windows kernel perf data, else the vendor library.
+    pub temp_c: Option<f32>,
+    /// Only a vendor-documented hot-spot / junction sensor, otherwise `None`; never the edge temperature.
+    pub hotspot_c: Option<f32>,
+    /// Board or package power in watts.
+    pub power_w: Option<f32>,
+    pub fan_rpm: Option<u32>,
+    pub fan_pct: Option<u32>,
+    /// Core voltage in millivolts.
+    pub voltage_mv: Option<u32>,
+}

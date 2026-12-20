@@ -25,6 +25,15 @@ pub struct KmtReading {
     pub mem_mhz: Option<u32>,
 }
 
+/// Raw D3DKMT values for the GPU detail view; zeros mean "not reported" (decoded in `gpu_details`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KmtDetailRaw {
+    pub(crate) temp_deci_c: u32,
+    pub(crate) fan_rpm: u32,
+    /// `D3DKMT_NODE_PERFDATA.Voltage` (mV) of every node that answered.
+    pub(crate) node_mv: Vec<u32>,
+}
+
 /// Pure: 0 → None; otherwise round(hz / 1e6) saturating to u32.
 pub(crate) fn mhz_from_hz(hz: u64) -> Option<u32> {
     if hz == 0 {
@@ -77,6 +86,51 @@ mod probe {
         dxgi_adapters().into_iter().filter(|&(software, ..)| software).map(|(_, luid, _)| luid).collect()
     }
 
+    /// One hardware DXGI adapter as the GPU detail view lists it.
+    #[derive(Debug, Clone)]
+    pub(crate) struct DxgiGpu {
+        pub(crate) name: String,
+        pub(crate) vendor_id: u32,
+        pub(crate) device_id: u32,
+        pub(crate) subsys_id: u32,
+        /// Packed LUID (`high << 32 | low`).
+        pub(crate) luid: i64,
+    }
+
+    /// Hardware adapters in DXGI enumeration order (software adapters and Microsoft's 0x1414 skipped, one entry per
+    /// LUID), with the ids and description `GpuSpecs` carries.
+    pub(crate) fn dxgi_gpus() -> Vec<DxgiGpu> {
+        let mut out: Vec<DxgiGpu> = Vec::new();
+        // SAFETY: plain COM factory creation; the interface is released when dropped.
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return out };
+        let mut index = 0u32;
+        // SAFETY: `factory` is a live COM object; enumeration ends with an error at the end of the list.
+        while let Ok(adapter) = unsafe { factory.EnumAdapters1(index) } {
+            index += 1;
+            // SAFETY: `adapter` is a live COM object.
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else { continue };
+            if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 || desc.VendorId == VENDOR_MICROSOFT {
+                continue;
+            }
+            let luid = ((desc.AdapterLuid.HighPart as i64) << 32) | (desc.AdapterLuid.LowPart as i64);
+            if out.iter().any(|g| g.luid == luid) {
+                continue;
+            }
+            let end = desc.Description.iter().position(|c| *c == 0).unwrap_or(desc.Description.len());
+            out.push(DxgiGpu {
+                name: String::from_utf16_lossy(&desc.Description[..end]).trim().to_owned(),
+                vendor_id: desc.VendorId,
+                device_id: desc.DeviceId,
+                subsys_id: desc.SubSysId,
+                luid,
+            });
+        }
+        out
+    }
+
+    /// Most node ordinals probed for voltage; ordinals past the adapter's real node count fail the query.
+    const MAX_NODES: u32 = 64;
+
     pub(crate) struct KmtAdapter {
         handle: u32,
         nodes: Vec<u32>,
@@ -113,6 +167,26 @@ mod probe {
                 let ok = self.query(kind, (&raw mut data).cast::<c_void>(), size_of::<D3DKMT_ADAPTERADDRESS>());
                 (ok && data.BusNumber != u32::MAX).then_some((data.BusNumber, data.DeviceNumber, data.FunctionNumber))
             })
+        }
+
+        /// Raw temperature (deci-°C), fan RPM and per-node voltages (mV) for the GPU detail view: one adapter
+        /// perf-data query plus node perf-data for ordinals 0.. until the first failure (at most 64). The caller
+        /// treats 0 as "not reported". None when the adapter perf-data query itself fails.
+        pub(crate) fn detail_raw(&self) -> Option<super::KmtDetailRaw> {
+            let mut data = D3DKMT_ADAPTER_PERFDATA { PhysicalAdapterIndex: 0, ..Default::default() };
+            if !self.query(
+                KMTQAITYPE_ADAPTERPERFDATA,
+                (&raw mut data).cast::<c_void>(),
+                size_of::<D3DKMT_ADAPTER_PERFDATA>(),
+            ) {
+                return None;
+            }
+            let mut node_mv = Vec::new();
+            for ordinal in 0..MAX_NODES {
+                let Some(node) = self.query_node(ordinal) else { break };
+                node_mv.push(node.Voltage);
+            }
+            Some(super::KmtDetailRaw { temp_deci_c: data.Temperature, fan_rpm: data.FanRPM, node_mv })
         }
 
         fn query(&self, kind: KMTQUERYADAPTERINFOTYPE, data: *mut c_void, size: usize) -> bool {
@@ -173,7 +247,7 @@ mod probe {
 }
 
 #[cfg(windows)]
-pub(crate) use probe::{KmtAdapter, dxgi_candidates, software_luids};
+pub(crate) use probe::{DxgiGpu, KmtAdapter, dxgi_candidates, dxgi_gpus, software_luids};
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,7 +8,7 @@ use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
     ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
-    CpuDetails, DiskDetail, DiskInfo, DramTimings, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
+    CpuDetails, DiskDetail, DiskInfo, DramTimings, GpuSensors, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
 };
 use interrupts::{InterruptsContext, InterruptsService};
 use startup::StartupService;
@@ -381,6 +381,15 @@ pub async fn cpu_details(monitor: State<'_, Arc<ProcessMonitor>>) -> Result<CpuD
 #[specta::specta]
 pub async fn memory_details() -> Result<MemoryDetails, AppError> {
     blocking(updates::specs::memory_details).await
+}
+
+/// Temperature, hot-spot, board power, fan speed and core voltage of every hardware GPU for the GPU detail view,
+/// read through Windows and the vendor libraries of the installed display driver. Each reading is `None` when the
+/// driver doesn't report it. Call when the GPU view opens or refreshes, not on a timer. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn gpu_details() -> Result<Vec<GpuSensors>, AppError> {
+    blocking(sysinfo_proc::gpu_details).await
 }
 
 /// L3 (CCD) groups and per-core CPU masks of processor group 0. Read-only.

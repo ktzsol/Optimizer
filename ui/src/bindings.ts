@@ -111,6 +111,12 @@ export const commands = {
 	cpuDetails: () => __TAURI_INVOKE<CpuDetails>("cpu_details"),
 	/**  Every memory slot (empty ones included) and the DDR5 module temperatures for the Memory detail view. Read-only. */
 	memoryDetails: () => __TAURI_INVOKE<MemoryDetails>("memory_details"),
+	/**
+	 *  Temperature, hot-spot, board power, fan speed and core voltage of every hardware GPU for the GPU detail view,
+	 *  read through Windows and the vendor libraries of the installed display driver. Each reading is `None` when the
+	 *  driver doesn't report it. Call when the GPU view opens or refreshes, not on a timer. Read-only.
+	 */
+	gpuDetails: () => __TAURI_INVOKE<GpuSensors[]>("gpu_details"),
 	/**  USB host controllers, hubs, ports (including empty ones) and attached devices. Read-only. */
 	usbTopology: () => __TAURI_INVOKE<UsbTopology>("usb_topology"),
 	/**  Network adapters, addresses, link speed, counters and Wi-Fi link. Read-only; sends no traffic. */
@@ -755,6 +761,33 @@ export type GpuInfo = {
 	vendor: string | null,
 	driverVersion: string | null,
 	driverDate: string | null,
+};
+
+/**
+ *  Live sensor readings of one hardware GPU for the GPU detail view. Every value is `None` when the driver or the
+ *  vendor library doesn't report it, never 0 for "unknown". A fan at 0 RPM / 0 % is a real reading when the source
+ *  signals support (NVML success, ADL `supported`, IGCL `bSupported`).
+ */
+export type GpuSensors = {
+	/**  DXGI adapter description. */
+	name: string | null,
+	/**  PCI ids as in `GpuSpecs`, for matching. */
+	vendorId: number | null,
+	deviceId: number | null,
+	subsysId: number | null,
+	pciBus: number | null,
+	pciDevice: number | null,
+	pciFunction: number | null,
+	/**  GPU (edge) temperature in °C: Windows kernel perf data, else the vendor library. */
+	tempC: number | null,
+	/**  Only a vendor-documented hot-spot / junction sensor, otherwise `None`; never the edge temperature. */
+	hotspotC: number | null,
+	/**  Board or package power in watts. */
+	powerW: number | null,
+	fanRpm: number | null,
+	fanPct: number | null,
+	/**  Core voltage in millivolts. */
+	voltageMv: number | null,
 };
 
 export type GpuSpecs = {

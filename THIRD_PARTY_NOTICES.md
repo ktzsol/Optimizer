@@ -76,3 +76,11 @@ The AMD power-management table float positions (power, current and temperature l
 ## PawnIO driver (installed by the installer, not bundled)
 
 The Optimizer installer downloads the official signed PawnIO_setup.exe 2.2.0 from https://github.com/namazso/PawnIO.Setup/releases at install time, verifies its SHA-256 (1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032) and runs it silently. The PawnIO driver (https://pawnio.eu, https://github.com/namazso/PawnIO) is GPL-2.0-or-later with an exception. It is not redistributed in the Optimizer installer. Uninstalling Optimizer leaves PawnIO installed (other tools use it); remove it via Windows Settings > Apps or `winget uninstall namazso.PawnIO`.
+
+## GPU vendor libraries (loaded from the installed driver, not bundled)
+
+To show GPU temperature, power, fan speed and voltage, Optimizer loads these libraries from the Windows System32 folder at runtime, and only when a GPU of that vendor is present. They belong to the user's own graphics driver; Optimizer ships none of them and no vendor header or SDK file is part of its source. Optimizer only reads values; it never writes GPU settings. The function and structure declarations Optimizer uses to call them are its own, written as follows:
+
+- NVIDIA NVML (`nvml.dll`, installed with the NVIDIA display driver): declarations written from NVIDIA's public NVML API documentation and header (`nvml.h`).
+- AMD Display Library, ADL (`atiadlxx.dll`, installed with the AMD display driver): declarations written from the public AMD display-library headers (https://github.com/GPUOpen-LibrariesAndSDKs/display-library), which AMD publishes under the MIT licence: Copyright (c) 2016 - 2022 Advanced Micro Devices, Inc. No AMD file is distributed with Optimizer.
+- Intel Graphics Control Library, IGCL (`ControlLib.dll`, installed with the Intel graphics driver): declarations written from Intel's public header and samples (https://github.com/intel/drivers.gpu.control-library), which Intel publishes under the Intel Software License Agreement (use and redistribution on Intel platforms, with the licence notice kept; no reverse engineering of the binary). Optimizer reproduces none of that software; it only calls the library the Intel driver installed.
