@@ -682,7 +682,7 @@ export type HardwareInventory = {
 	bios: BiosInfo,
 	cpus: CpuInfo[],
 	gpus: GpuInfo[],
-	/**  NET, MEDIA, SYSTEM and DISPLAY device classes only. */
+	/**  Every installed PnP device driver (one row per device; identical rows are merged). */
 	drivers: DeviceDriver[],
 	/**  `YYYY-MM-DD HH:MM` (UTC) of the last successful Windows Update search. */
 	windowsUpdateLastSearch: string | null,

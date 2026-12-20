@@ -454,6 +454,21 @@ dd {
   border-color: var(--accent);
 }
 
+/* Defragment block of a drive card: the button, its confirmation and the job's status wrap instead of overflowing. */
+.drive-defrag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  min-width: 0;
+  margin-top: var(--sp-4);
+}
+
+.drive-defrag > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .drive-title {
   margin-bottom: 2px;
 }
@@ -570,39 +585,6 @@ td.wide {
   margin: 8px 0 0;
 }
 
-/* Updates */
-
-details.drivers summary {
-  cursor: pointer;
-}
-
-/* Updates page: one tile per row, full width. */
-.panels.stacked {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.panels.stacked td.wide {
-  max-width: 520px;
-}
-
-/* Device drivers table wraps text cells so it fits the window without sideways scrolling. */
-details.drivers td.trunc {
-  max-width: 160px;
-}
-
-details.drivers td.trunc.wide {
-  max-width: 240px;
-}
-
-details.drivers tr.detail td {
-  white-space: normal;
-}
-
-/* Hardware rows wrap instead of scrolling the panel sideways. */
-.panel.pc td {
-  white-space: normal;
-}
-
 /* Cleanup */
 tr.dim {
   opacity: 0.6;
@@ -616,15 +598,6 @@ td.wrap {
 
 .notice.confirm p {
   margin: 0 0 8px;
-}
-
-.vendor-table .chip {
-  margin-left: 0;
-}
-
-/* Long device notes wrap so the status and link columns stay visible. */
-.vendor-table td:first-child {
-  white-space: normal;
 }
 
 /* Storage: row actions sit side by side; the confirm notice keeps its buttons together. */
@@ -995,6 +968,7 @@ td .button.small + .button.small,
 
 .legal-text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 60vh;
   overflow: auto;
   font-size: 0.85em;
@@ -1770,90 +1744,6 @@ td .button.small + .button.small,
   margin: 0;
 }
 
-.overview-grid .card-header .pill {
-  margin-left: auto;
-}
-
-/* Pill text may wrap inside a narrow card. */
-.overview-grid .pill {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.overview-meter {
-  display: grid;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.overview-meter-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-4);
-  min-width: 0;
-}
-
-.overview-meter-label {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-3);
-  min-width: 0;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.overview-meter-value {
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.overview-drives {
-  display: grid;
-  gap: var(--sp-5);
-  min-width: 0;
-}
-
-.overview-drive {
-  display: grid;
-  gap: var(--sp-3);
-  min-width: 0;
-}
-
-.overview-drive + .overview-drive {
-  padding-top: var(--sp-5);
-  border-top: 1px solid var(--separator);
-}
-
-.overview-drive-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-4);
-  min-width: 0;
-}
-
-.overview-drive-action > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.overview-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-3);
-  padding: 0;
-  list-style: none;
-}
-
-.overview-pills > li {
-  min-width: 0;
-  margin: 0;
-}
-
 .overview-recent {
   margin: 0;
   padding: 0;
@@ -2279,6 +2169,111 @@ td.sel {
 
   .svc-table col.svc-c-start {
     width: 120px;
+  }
+}
+
+/* ---- Drivers page ----------------------------------------------------------------------------------------------- */
+
+/* The table's own scroll area (components.css .table-scroll); also the size container for the column queries below. */
+.drv-scroll {
+  container-type: inline-size;
+}
+
+.drv-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.drv-table th,
+.drv-table td {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
+/* Device takes the flexible width; Class and Provider truncate; Risk, Version, Date and Signed stay fixed. */
+.drv-table col.drv-c-risk {
+  width: 104px;
+}
+
+.drv-table col.drv-c-class {
+  width: 96px;
+}
+
+.drv-table col.drv-c-provider {
+  width: 15%;
+}
+
+.drv-table col.drv-c-version {
+  width: 132px;
+}
+
+.drv-table col.drv-c-date {
+  width: 92px;
+}
+
+.drv-table col.drv-c-signed {
+  width: 76px;
+}
+
+.drv-table td.drv-c-version,
+.drv-table td.drv-c-date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The device name is a button: it truncates like any other cell. */
+.drv-table .row-toggle {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The open row's reasons wrap inside the table instead of being cut off. */
+.drv-table tr.detail td {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.drv-footer {
+  margin: var(--sp-4) 0 0;
+}
+
+/* Narrow windows drop Provider, Date and (narrower still) Class. The column shrinks to nothing instead of being removed, so the
+   open row's cell (which spans every column) does not add phantom columns that eat the Device column's width. */
+@container (max-width: 760px) {
+  .drv-table col.drv-c-provider,
+  .drv-table col.drv-c-date {
+    width: 0;
+  }
+
+  .drv-table th.drv-c-provider,
+  .drv-table td.drv-c-provider,
+  .drv-table th.drv-c-date,
+  .drv-table td.drv-c-date {
+    padding-left: 0;
+    padding-right: 0;
+    visibility: hidden;
+  }
+}
+
+@container (max-width: 520px) {
+  .drv-table col.drv-c-class {
+    width: 0;
+  }
+
+  .drv-table th.drv-c-class,
+  .drv-table td.drv-c-class {
+    padding-left: 0;
+    padding-right: 0;
+    visibility: hidden;
   }
 }
 

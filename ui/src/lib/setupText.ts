@@ -1,7 +1,8 @@
 import type { SetupToolGroup, TweakAction, TweakStatus } from "../bindings";
 
 export type SetupStepAction =
-  | { kind: "page"; page: "updates" | "interrupts" | "tweaks"; label: string }
+  | { kind: "page"; page: "interrupts" | "tweaks"; label: string }
+  | { kind: "updates" }
   | { kind: "links"; group: SetupToolGroup }
   | { kind: "script"; toolId: string }
   | { kind: "restart" };
@@ -18,8 +19,8 @@ export const SETUP_STEPS: SetupStep[] = [
   {
     id: "updates",
     title: "Install Windows updates and drivers",
-    detail: "Check for pending Windows updates and review driver and vendor update links.",
-    action: { kind: "page", page: "updates", label: "Open Updates" },
+    detail: "Open Windows Update to install pending updates, then review your installed drivers.",
+    action: { kind: "updates" },
   },
   {
     id: "chipset",

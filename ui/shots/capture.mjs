@@ -3,7 +3,8 @@
 //
 // Starts Vite for ui/ on its own port, drives headless Edge over CDP, loads /shots/index.html (the real UI
 // with a mocked Tauri backend, see mock.ts), writes PNGs of exact size to ui/shots/out/ and audits every
-// page for horizontal scroll bars (ui/shots/out/audit.json). Exit code 1 on any offender or error.
+// page for horizontal scroll bars (ui/shots/out/audit.json). Exit code 1 on any offender or error, and on a
+// More button in the tab bar at 900 px or wider (MORE).
 //
 // --only <substring>   run only the SHOTS / AUDITS whose name contains the substring
 // --audit-only         run only AUDITS (no PNGs written)
@@ -18,14 +19,16 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines.
-//   steps: see mock.ts (nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
+//   steps: see mock.ts (nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
 // ---------------------------------------------------------------------------------------------
 
 export const SHOTS = [
   { name: "overview", steps: "nav:dashboard;wait:2600", width: 1400, height: 900 },
   { name: "overview", steps: "nav:dashboard;wait:2600", width: 900, height: 560 },
   { name: "overview", steps: "nav:dashboard;wait:2600", width: 1400, height: 900, scheme: "dark" },
-  { name: "overview-drive-menu", steps: "wait:600;context:[data-drive-menu]", width: 1400, height: 900 },
+  { name: "overview-errors", steps: "nav:dashboard;wait:2600", width: 900, height: 560, fail: "system_specs,list_tweaks,recent_cleanups,recent_startup_changes" },
+  { name: "storage", steps: "nav:storage", width: 900, height: 560 },
+  { name: "storage-drive-menu", steps: "nav:storage;context:[data-drive-menu]", width: 1400, height: 900 },
   { name: "services", steps: "nav:services", width: 1400, height: 900 },
   { name: "services", steps: "nav:services", width: 900, height: 560 },
   { name: "services-scrolled", steps: "nav:services;scroll:auto:900", width: 1400, height: 900 },
@@ -38,6 +41,8 @@ export const SHOTS = [
   { name: "services-blocked-menu", steps: 'nav:services;context:.svc-row[data-service="BDESVC"]', width: 900, height: 560 },
   { name: "settings", steps: "nav:settings", width: 1400, height: 900 },
   { name: "settings", steps: "nav:settings", width: 900, height: 560 },
+  { name: "settings-legal", steps: "nav:settings;click:[data-legal]", width: 1400, height: 900 },
+  { name: "settings-legal", steps: "nav:settings;click:[data-legal]", width: 900, height: 560 },
   { name: "settings-mcp", steps: "nav:settings;show:.mcp-panel", width: 1400, height: 900 },
   { name: "settings-mcp", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560 },
   { name: "settings-mcp", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560, scheme: "dark" },
@@ -45,15 +50,27 @@ export const SHOTS = [
   { name: "settings-mcp-end", steps: "nav:settings;scroll:main.content:99999", width: 900, height: 560 },
   { name: "settings-mcp-off", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560, mcp: "off" },
   { name: "settings-mcp-regenerate", steps: "nav:settings;show:.mcp-panel;click:[data-mcp-regenerate]", width: 900, height: 560 },
-  { name: "tabs-more", steps: "click:[data-tabs-more]", width: 900, height: 560 },
-  { name: "tabs-more", steps: "click:[data-tabs-more]", width: 1100, height: 720 },
+  { name: "tabs", steps: "", width: 900, height: 560 },
+  { name: "tabs", steps: "", width: 900, height: 560, scheme: "dark" },
+  { name: "tabs-standard-user", steps: "", width: 900, height: 560, elevated: 0 },
   { name: "tabs", steps: "", width: 1400, height: 900, scheme: "dark" },
+  { name: "hub-processes", steps: "nav:processes", width: 900, height: 560 },
+  { name: "hub-startup", steps: "nav:startup", width: 900, height: 560 },
+  { name: "hub-usb", steps: "nav:usb", width: 900, height: 560 },
+  { name: "hub-interrupts", steps: "nav:interrupts", width: 900, height: 560 },
+  { name: "drivers", steps: "nav:drivers", width: 1400, height: 900 },
+  { name: "drivers", steps: "nav:drivers", width: 900, height: 560 },
+  { name: "drivers", steps: "nav:drivers", width: 900, height: 560, scheme: "dark" },
+  { name: "drivers-scrolled", steps: "nav:drivers;scroll:auto:600", width: 900, height: 560 },
+  { name: "drivers-open", steps: "nav:drivers;click:.drv-row .row-toggle", width: 1400, height: 900 },
+  { name: "setup", steps: "nav:setup", width: 900, height: 560 },
 ];
 
 export const AUDITS = [
   { page: "dashboard", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "services", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "settings", widths: [1400, 1100, 900, 640], height: 720 },
+  { page: "drivers", widths: [1400, 1100, 900, 640], height: 720 },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -233,7 +250,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on" }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -253,18 +270,18 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
     const data = JSON.parse(
       await evalStr(
-        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', d: document.documentElement.dataset.docscroll === '1', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
+        "JSON.stringify({h: document.documentElement.dataset.hscroll ?? '[]', d: document.documentElement.dataset.docscroll === '1', m: document.documentElement.dataset.tabsMore === '1', e: document.documentElement.dataset.shotsError ?? null, s: document.documentElement.dataset.shotsScheme ?? null})",
       ),
     );
     let error = data.e;
     if (!error && scheme === "dark" && data.s !== "dark") error = "prefers-color-scheme: dark did not apply";
-    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, error, notes };
+    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, tabsMore: data.m, error, notes };
     if (wantPng) {
       const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
       out.png = Buffer.from(shot.data, "base64");
@@ -311,12 +328,13 @@ async function main() {
   const results = [];
   for (const e of todo) {
     const { width, height } = e.job;
-    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, error: null };
+    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, tabsMore: false, error: null };
     let status = "ok";
     try {
       const r = await runJob(e.job, e.png);
       rec.hscroll = r.hscroll;
       rec.docScroll = r.docScroll;
+      rec.tabsMore = r.tabsMore;
       rec.error = r.error;
       if (e.png && !r.error) {
         const size = pngSize(r.png);
@@ -330,19 +348,20 @@ async function main() {
       if (rec.error) status = "ERROR";
       else if (rec.hscroll.length > 0) status = "HSCROLL";
       else if (rec.docScroll) status = "DOCSCROLL";
+      else if (width >= 900 && rec.tabsMore) status = "MORE";
       if (r.notes.length > 0 && status !== "ERROR") process.stdout.write(`  page exceptions: ${r.notes.slice(0, 2).join(" | ")}\n`);
     } catch (err) {
       rec.error = err instanceof Error ? err.message : String(err);
       status = "ERROR";
     }
     results.push(rec);
-    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : "";
+    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all nine tabs must fit from 900 px up)" : "";
     process.stdout.write(`${status.padEnd(7)} ${e.label}${extra}\n`);
   }
 
   writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(results, null, 2) + "\n");
   if (unmocked.size > 0) process.stdout.write(`unmocked commands seen: ${[...unmocked].join(", ")}\n`);
-  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || r.docScroll).length;
+  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || r.docScroll || (r.width >= 900 && r.tabsMore)).length;
   process.stdout.write(`${results.length - bad} of ${results.length} clean; audit written to ${path.relative(process.cwd(), path.join(outDir, "audit.json"))}\n`);
   return bad > 0 ? 1 : 0;
 }

@@ -13,7 +13,7 @@ pub static TWEAKS: &[Tweak] = &[
         effect: "Windows Update stops offering driver updates alongside quality updates.",
         risk: R::Safe,
         tradeoff: Some(
-            "Driver fixes arrive only when you install them yourself, for example from the vendor or the Updates page.",
+            "Driver fixes arrive only when you install them yourself, for example from the vendor.",
         ),
         note: None,
         restart: N::None,

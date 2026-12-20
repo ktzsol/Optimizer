@@ -422,38 +422,6 @@ input[type="radio"] {
   margin-left: auto;
 }
 
-/* A card title that opens a page: quiet until hovered or focused. */
-.card-link {
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.card-link:hover {
-  color: var(--accent);
-}
-
-.card-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--r-xs);
-}
-
-.card-link-chevron {
-  margin-left: var(--sp-3);
-  color: var(--muted);
-}
-
-.card-link:hover .card-link-chevron {
-  color: var(--accent);
-}
-
 /* Muted first line of a card. */
 .muted.card-desc {
   margin: 0;
@@ -639,11 +607,6 @@ tr.row.open {
 tr.detail td {
   white-space: normal;
   background: var(--surface-2);
-}
-
-tr.group-row td {
-  font-weight: 600;
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 
 /* ---- Feedback ---------------------------------------------------------------------------------------------------- */

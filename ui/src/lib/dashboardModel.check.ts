@@ -13,11 +13,11 @@ import {
   heatText,
   latestThreads,
   heatmapHeight,
+  historyText,
   formatTempC,
   formatUptime,
   formatUsedOf,
   formatWatts,
-  OVERVIEW_CARDS,
   isLowSpace,
   lastCompleted,
   mergeActivity,
@@ -33,7 +33,6 @@ import {
   uniqueGpuLines,
   usageText,
 } from "./dashboardModel.ts";
-import { PAGES } from "./pages.ts";
 
 // No @types/node in the UI project, so the checks use tiny local assertions instead of node:assert.
 const assert = {
@@ -228,13 +227,11 @@ assert.deepEqual(
   [],
 );
 
-// OVERVIEW_CARDS
-assert.equal(new Set(OVERVIEW_CARDS).size, OVERVIEW_CARDS.length);
-assert.equal(
-  OVERVIEW_CARDS.every((id) => PAGES.some((p) => p.id === id)),
-  true,
-);
-assert.deepEqual([...OVERVIEW_CARDS], ["storage", "specs", "network", "security", "tweaks", "processes", "cleanup", "startup", "settings"]);
+// historyText
+assert.equal(historyText(null), "…");
+assert.equal(historyText({ kind: "ok" }), "Saved");
+assert.equal(historyText({ kind: "recovered", movedTo: "C:\\x" }), "Reset (old file kept)");
+assert.equal(historyText({ kind: "memoryOnly", reason: "disk full" }), "Not saved this session");
 
 // monitor helpers
 assert.equal(HEATMAP_COLUMNS, 30);

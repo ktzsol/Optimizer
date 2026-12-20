@@ -233,7 +233,7 @@ pub(crate) const PROFILES: &[Profile] = &[
             "Weather, Maps, Find my device and automatic time zone lose location.",
             "Search indexing and web results in Start are off, so searches in Start, File Explorer and Outlook are slower or miss results.",
             "The Xbox app, Game Pass, cloud saves and Xbox party chat stop working. Xbox controllers keep working.",
-            "Windows Update no longer installs drivers; install driver fixes yourself, for example from the Updates page.",
+            "Windows Update no longer installs drivers; install driver fixes yourself, for example from the device maker's website.",
             "SMB 1.0, Work Folders, Windows Media Player Legacy, Math Input Panel, PowerShell ISE and Steps Recorder are removed. Undo can reinstall them from Windows Update.",
             "Audio enhancements on outputs and Voice focus on microphones are off, and sound stops for a moment while Windows Audio restarts.",
             "Widgets, the Edge sidebar and Copilot button, autocorrect and Windows Ink Workspace are off.",

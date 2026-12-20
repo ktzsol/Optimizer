@@ -1,5 +1,23 @@
-import type { CpuTopology, DefragStatus, DramTimings, DriveInfo, GpuSpecs, JournalEntry, ProcessInfo, SecurityStatus, TweakList } from "../bindings";
-import type { Page } from "./pages.ts";
+import type {
+  CpuTopology,
+  DefragStatus,
+  DramTimings,
+  DriveInfo,
+  GpuSpecs,
+  JournalEntry,
+  ProcessInfo,
+  SecurityStatus,
+  StoreHealth,
+  TweakList,
+} from "../bindings";
+
+/** The "Undo history" line: whether the history database is saving. */
+export function historyText(h: StoreHealth | null): string {
+  if (h === null) return "…";
+  if (h.kind === "ok") return "Saved";
+  if (h.kind === "recovered") return "Reset (old file kept)";
+  return "Not saved this session";
+}
 
 /** "under a minute", "Xm", "Xh Ym" or "Xd Yh". */
 export function formatUptime(secs: number): string {
@@ -217,19 +235,6 @@ export function ramTimingsDetails(t: DramTimings | null, failed: boolean): strin
   if (faw !== null) lines.push(`tFAW ${faw}`);
   return lines;
 }
-
-/** Summary cards on Overview, in display order. The Monitor card comes first and is not a page. */
-export const OVERVIEW_CARDS: readonly Exclude<Page, "dashboard">[] = [
-  "storage",
-  "specs",
-  "network",
-  "security",
-  "tweaks",
-  "processes",
-  "cleanup",
-  "startup",
-  "settings",
-];
 
 /** Columns (samples) in the per-thread CPU heatmap; mirrors CPU_THREAD_HISTORY in sysinfo-proc monitor.rs (2 s samples → 60 s). */
 export const HEATMAP_COLUMNS = 30;

@@ -108,8 +108,7 @@ fn fill_from_wmi(wmi: &Wmi, inv: &mut HardwareInventory) {
 
     let props = ["DeviceName", "DeviceClass", "DriverVersion", "DriverDate", "DriverProviderName", "Manufacturer", "IsSigned", "DeviceID"];
     let wql = "SELECT DeviceName, DeviceClass, DriverVersion, DriverDate, DriverProviderName, Manufacturer, IsSigned, DeviceID \
-               FROM Win32_PnPSignedDriver \
-               WHERE DeviceClass='NET' OR DeviceClass='MEDIA' OR DeviceClass='SYSTEM' OR DeviceClass='DISPLAY'";
+               FROM Win32_PnPSignedDriver";
     let rows = run(wmi, inv, "Win32_PnPSignedDriver", wql, &props, DRIVER_QUERY_TIMEOUT);
 
     // Devices Windows reports a problem for; a failure here only means no problem codes.

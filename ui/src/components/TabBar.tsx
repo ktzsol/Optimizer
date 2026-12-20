@@ -1,37 +1,24 @@
 import { useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import { useMenuButton } from "./ui/useMenuButton";
-import { GROUPS, TABS, fitTabs, type Page, type TabItem } from "../lib/pages";
+import { TABS, fitTabs, type Page, type TabItem } from "../lib/pages";
 
 type Props = { page: Page; onSelect: (p: Page) => void; mode: string };
 
 type Metrics = { widths: number[]; moreWidth: number; gap: number };
 
-/** Natural widths of every tab (with the separator drawn before it), measured on the hidden copy. */
+/** Natural widths of every tab, measured on the hidden copy. */
 function measureTabs(measure: HTMLElement, tabs: HTMLElement): Metrics | null {
   const gap = parseFloat(getComputedStyle(tabs).columnGap) || 0;
   const widths: number[] = [];
   let moreWidth = 0;
-  let pending = 0;
   for (const child of Array.from(measure.children) as HTMLElement[]) {
     const w = child.getBoundingClientRect().width;
-    if (child.classList.contains("tab-sep")) {
-      const cs = getComputedStyle(child);
-      pending += w + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0) + gap;
-    } else if (child.classList.contains("tab-more")) {
-      moreWidth = Math.ceil(w);
-    } else {
-      widths.push(Math.ceil(w + pending));
-      pending = 0;
-    }
+    if (child.classList.contains("tab-more")) moreWidth = Math.ceil(w);
+    else widths.push(Math.ceil(w));
   }
   if (widths.length !== TABS.length) return null;
   return { widths, moreWidth, gap };
-}
-
-/** Whether a separator is drawn before this tab: it is the first of its group. */
-function startsGroup(tabs: TabItem[], i: number): boolean {
-  return i > 0 && tabs[i].group !== tabs[i - 1].group;
 }
 
 function tabClass(t: TabItem): string {
@@ -84,14 +71,7 @@ export default function TabBar({ page, onSelect, mode }: Props): JSX.Element {
   const currentHidden = hiddenTabs.some((t) => t.id === page);
   const currentTab = TABS.find((t) => t.id === page);
 
-  const moreItems: MenuItem[] = [];
-  for (const g of GROUPS) {
-    const inGroup = hiddenTabs.filter((t) => t.group === g.id);
-    if (inGroup.length === 0) continue;
-    if (moreItems.length > 0) moreItems.push({ kind: "separator" });
-    moreItems.push({ kind: "heading", label: g.title });
-    for (const t of inGroup) moreItems.push({ kind: "radio", label: t.label, checked: t.id === page, onSelect: () => onSelect(t.id) });
-  }
+  const moreItems: MenuItem[] = hiddenTabs.map((t) => ({ kind: "radio", label: t.label, checked: t.id === page, onSelect: () => onSelect(t.id) }));
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
@@ -107,22 +87,21 @@ export default function TabBar({ page, onSelect, mode }: Props): JSX.Element {
   return (
     <header className="tabbar">
       <div ref={tabsRef} className="tabbar-tabs" role="tablist" aria-label="Pages" onKeyDown={onKeyDown}>
-        {visibleTabs.map((t, i) => (
-          <TabFragment key={t.id} separator={startsGroup(TABS, i)}>
-            <button
-              type="button"
-              role="tab"
-              id={"tab-" + t.id}
-              className={tabClass(t)}
-              aria-selected={t.id === page}
-              tabIndex={t.id === page ? 0 : -1}
-              data-page={t.id}
-              title={t.description}
-              onClick={() => onSelect(t.id)}
-            >
-              {t.label}
-            </button>
-          </TabFragment>
+        {visibleTabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={"tab-" + t.id}
+            className={tabClass(t)}
+            aria-selected={t.id === page}
+            tabIndex={t.id === page ? 0 : -1}
+            data-page={t.id}
+            title={t.description}
+            onClick={() => onSelect(t.id)}
+          >
+            {t.label}
+          </button>
         ))}
         {hiddenTabs.length > 0 && (
           <button
@@ -144,12 +123,10 @@ export default function TabBar({ page, onSelect, mode }: Props): JSX.Element {
       <span className="tabbar-mode">{mode}</span>
       {/* Hidden copy of every tab at its widest (selected) look: the fit is measured here so it never depends on the selection. */}
       <div ref={measureRef} className="tabbar-measure" aria-hidden="true" inert>
-        {TABS.map((t, i) => (
-          <TabFragment key={t.id} separator={startsGroup(TABS, i)}>
-            <button type="button" tabIndex={-1} className={tabClass(t)}>
-              {t.label}
-            </button>
-          </TabFragment>
+        {TABS.map((t) => (
+          <button key={t.id} type="button" tabIndex={-1} className={tabClass(t)}>
+            {t.label}
+          </button>
         ))}
         <button type="button" tabIndex={-1} className="tab tab-more">
           <span className="tab-more-label">More</span>
@@ -160,14 +137,5 @@ export default function TabBar({ page, onSelect, mode }: Props): JSX.Element {
         <ContextMenu x={more.anchor.x} y={more.anchor.y} items={moreItems} onClose={more.close} label="More pages" />
       )}
     </header>
-  );
-}
-
-function TabFragment({ separator, children }: { separator: boolean; children: JSX.Element }) {
-  return (
-    <>
-      {separator && <span className="tab-sep" aria-hidden="true" />}
-      {children}
-    </>
   );
 }

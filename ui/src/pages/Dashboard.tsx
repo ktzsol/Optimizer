@@ -2,33 +2,22 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode
 import {
   commands,
   type CpuTopology,
-  type DefragStatus,
   type DramTimings,
-  type DriveInfo,
   type JournalEntry,
-  type ProcessInfo,
-  type SecurityGuideEntry,
-  type SecurityStatus,
-  type StoreHealth,
   type SystemLoad,
   type SystemSpecs,
   type TweakList,
 } from "../bindings";
-import ContextMenu, { type MenuItem } from "../components/ContextMenu";
-import { Button, Card, Chip, Notice, PageHeader, Pill, ProgressBar, Section, useContextMenu } from "../components/ui";
+import { Button, Card, Chip, Notice, PageHeader, Section } from "../components/ui";
 import { describeError } from "../lib/errors";
-import { formatBytes, formatStart } from "../lib/format";
+import { formatStart } from "../lib/format";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import { usePoll } from "../lib/usePoll";
-import { useNetworkStatus } from "../lib/useNetworkStatus";
-import { connectivityStatus, networkTileStats } from "../lib/networkModel";
 import { historyStatusLabel, historyKindLabel } from "../lib/tweakText";
 import { interruptKindLabel, journalTargetName } from "../lib/interruptsText";
-import { OVERVIEW_LABEL, PAGES, type Page } from "../lib/pages";
+import { OVERVIEW_LABEL } from "../lib/pages";
 import {
   HEATMAP_COLUMNS,
-  canDefrag,
-  defragText,
   formatGhz,
   formatMhz,
   gdmCmdText,
@@ -38,34 +27,19 @@ import {
   latestThreads,
   threadGroups,
   heatmapHeight,
-  OVERVIEW_CARDS,
   formatTempC,
   formatWatts,
-  formatUptime,
   formatUsedOf,
-  isLowSpace,
-  lastCompleted,
   mergeActivity,
   percentOf,
-  processCardStatus,
-  securityCardStatus,
-  storageCardStatus,
-  summarizeProcesses,
-  summarizeSecurity,
-  summarizeTweaks,
   ramTimingsDetails,
   timingsText,
-  uniqueGpuLines,
   usageText,
   type ActivityItem,
 } from "../lib/dashboardModel";
 
 type Props = {
   active: boolean;
-  onNavigate: (page: Exclude<Page, "dashboard">) => void;
-  elevated: boolean | null;
-  version: string | null;
-  storeHealth: StoreHealth | null;
 };
 
 /** Each data source keeps its last good data while a reload runs or fails. */
@@ -99,51 +73,6 @@ function useSource<T>(fetcher: () => Promise<T>): [Source<T>, () => void] {
 function applySettled<T>(set: Dispatch<SetStateAction<Source<T>>>, r: PromiseSettledResult<T>): void {
   if (r.status === "fulfilled") set({ data: r.value, error: null, loading: false });
   else set((s) => ({ ...s, error: describeError(r.reason), loading: false }));
-}
-
-type Tone = "good" | "warn" | "bad" | "neutral";
-
-/** One labelled row of a `dl.kv` list. */
-function Stat({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </>
-  );
-}
-
-function Stats({ children }: { children: ReactNode }) {
-  return <dl className="kv">{children}</dl>;
-}
-
-/** Label (with its pills) left, value right, bar underneath. */
-function Meter({
-  label,
-  ariaLabel,
-  valueText,
-  percent,
-  warn,
-  warnAt,
-}: {
-  label: ReactNode;
-  ariaLabel: string;
-  valueText: string;
-  percent: number | null;
-  warn?: boolean;
-  warnAt?: number;
-}) {
-  const p = percent === null ? null : Math.round(percent);
-  const red = warn || (warnAt != null && p !== null && p >= warnAt);
-  return (
-    <div className="overview-meter">
-      <div className="overview-meter-head">
-        <span className="overview-meter-label">{label}</span>
-        <span className="overview-meter-value">{valueText}</span>
-      </div>
-      {p !== null && <ProgressBar role="meter" value={p / 100} tone={red ? "bad" : "default"} aria-label={ariaLabel} />}
-    </div>
-  );
 }
 
 /** Big usage number (plus temperature when given) with labels, and one or two vertical lists of small detail lines. The first list always renders every line ("—" or "…" while missing); the optional second list may be absent or change length once data arrives. */
@@ -296,10 +225,6 @@ function Loading() {
   return <p className="muted">Loading…</p>;
 }
 
-function driveName(d: Pick<DriveInfo, "id" | "label">): string {
-  return d.label ? `${d.id} ${d.label}` : d.id;
-}
-
 function activityText(a: ActivityItem, tweakTitle: (id: string) => string): string {
   switch (a.area) {
     case "Cleanup":
@@ -313,16 +238,8 @@ function activityText(a: ActivityItem, tweakTitle: (id: string) => string): stri
   }
 }
 
-function historyText(h: StoreHealth | null): string {
-  if (h === null) return "…";
-  if (h.kind === "ok") return "Saved";
-  if (h.kind === "recovered") return "Reset (old file kept)";
-  return "Not saved this session";
-}
-
-export default function Dashboard({ active, onNavigate, elevated, version, storeHealth }: Props) {
+export default function Dashboard({ active }: Props) {
   const [load, setLoad] = useState<Source<SystemLoad>>(emptySource);
-  const [procs, setProcs] = useState<Source<ProcessInfo[]>>(emptySource);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -361,113 +278,42 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
 
   const [specs, reloadSpecs] = useSource<SystemSpecs>(() => commands.systemSpecs());
   const [topology, reloadTopology] = useSource<CpuTopology>(() => commands.cpuTopology());
-  const [guide, reloadGuide] = useSource<SecurityGuideEntry[]>(() => commands.securityGuide());
-  const [drives, reloadDrives] = useSource<DriveInfo[]>(() => commands.listDrives());
-  const [security, reloadSecurity] = useSource<SecurityStatus[]>(() => commands.securityStatus());
   const [tweaks, reloadTweaks] = useSource<TweakList>(() => commands.listTweaks());
   const [cleanups, reloadCleanups] = useSource<JournalEntry[]>(() => commands.recentCleanups());
   const [startup, reloadStartup] = useSource<JournalEntry[]>(() => commands.recentStartupChanges());
   const [tweakLog, reloadTweakLog] = useSource<JournalEntry[]>(() => commands.tweakHistory(10));
   const [interruptLog, reloadInterruptLog] = useSource<JournalEntry[]>(() => commands.interruptHistory(10));
 
-  const [defrag, setDefrag] = useState<DefragStatus | null>(null);
-  const [defragError, setDefragError] = useState<{ driveId: string; message: string } | null>(null);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  // Picks up a job that is still running (or just finished) when the user comes back to Overview.
-  useEffect(() => {
-    if (!active) return;
-    commands.defragStatus().then(
-      (st) => {
-        if (mounted.current) setDefrag(st);
-      },
-      () => {},
-    );
-  }, [active]);
-  usePoll(
-    async () => {
-      try {
-        const st = await commands.defragStatus();
-        if (!mounted.current) return;
-        setDefrag(st);
-        if (st?.state === "done") reloadDrives();
-      } catch {
-        // Keep the old state; the next tick tries again.
-      }
-    },
-    { enabled: active && defrag?.state === "running", intervalMs: 2000, pauseWhenHidden: true, immediate: false },
-  );
-  const defragRunning = defrag?.state === "running";
-  // Right-click menu on a drive block (only drives with a Defragment button).
-  const driveMenu = useContextMenu<string>();
-  const { target: driveMenuTarget, close: closeDriveMenu } = driveMenu;
-  const menuDrive = driveMenuTarget ? drives.data?.find((d) => d.id === driveMenuTarget.value && canDefrag(d)) : undefined;
-  // The drive can disappear from the list while its menu is open: close the menu with it.
-  useEffect(() => {
-    if (driveMenuTarget && drives.data && !menuDrive) closeDriveMenu();
-  }, [driveMenuTarget, drives.data, menuDrive, closeDriveMenu]);
-  function startDefrag(driveId: string) {
-    setConfirmId(null);
-    setDefragError(null);
-    commands.startDefrag(driveId).then(
-      () => {
-        if (!mounted.current) return;
-        // Show the job at once, which also turns the status poll on; the real status replaces it below.
-        setDefrag({ driveId, state: "running", percent: null, error: null });
-        commands.defragStatus().then(
-          (st) => {
-            if (mounted.current && st !== null) setDefrag(st);
-          },
-          () => {
-            // The poll retries.
-          },
-        );
-      },
-      (e: unknown) => {
-        if (mounted.current) setDefragError({ driveId, message: describeError(e) });
-      },
-    );
-  }
-
-  // Specs, topology and the security guide don't change while the app runs: once on mount (topology never on Refresh).
+  // Specs and topology don't change while the app runs: once on mount (topology never on Refresh).
   useEffect(() => {
     reloadSpecs();
-    reloadGuide();
     reloadTopology();
-  }, [reloadSpecs, reloadGuide, reloadTopology]);
+  }, [reloadSpecs, reloadTopology]);
 
   // Everything else reloads on mount and silently each time the page is re-opened.
   useEffect(() => {
     if (!active) return;
-    reloadDrives();
-    reloadSecurity();
     reloadTweaks();
     reloadCleanups();
     reloadStartup();
     reloadTweakLog();
     reloadInterruptLog();
-  }, [active, reloadDrives, reloadSecurity, reloadTweaks, reloadCleanups, reloadStartup, reloadTweakLog, reloadInterruptLog]);
+  }, [active, reloadTweaks, reloadCleanups, reloadStartup, reloadTweakLog, reloadInterruptLog]);
 
   // usePoll ticks immediately whenever `enabled` turns true, so re-opening the page refreshes live data at once.
   usePoll(
     async () => {
-      const [l, p] = await Promise.allSettled([commands.systemLoad(), commands.listProcesses()]);
+      const [l] = await Promise.allSettled([commands.systemLoad()]);
       if (!mounted.current) return;
       applySettled(setLoad, l);
-      applySettled(setProcs, p);
     },
     { enabled: active, intervalMs: 2000, pauseWhenHidden: true, immediate: true },
   );
 
-  const net = useNetworkStatus(active);
-
-  const busy = [specs, guide, drives, security, tweaks, cleanups, startup, tweakLog, interruptLog].some((x) => x.loading);
+  const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog].some((x) => x.loading);
 
   function refresh() {
-    net.refresh();
     reloadSpecs();
-    reloadGuide();
-    reloadDrives();
-    reloadSecurity();
     reloadTweaks();
     reloadCleanups();
     reloadStartup();
@@ -478,41 +324,15 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
 
   const l = load.data;
   const memPct = l ? percentOf(l.memoryUsedBytes, l.memoryTotalBytes) : null;
-  const procSummary = procs.data ? summarizeProcesses(procs.data) : null;
-  const secSummary = security.data ? summarizeSecurity(security.data) : null;
-  // Same source as the Security page: the guide entry's `title`, matched by id.
-  const secLabel = (id: string) => guide.data?.find((g) => g.id === id)?.title ?? id;
-  const tweakSummary = tweaks.data ? summarizeTweaks(tweaks.data.tweaks) : null;
   const tweakTitle = (id: string) => tweaks.data?.tweaks.find((t) => t.id === id)?.title ?? id;
 
   const cleanupRuns = (cleanups.data ?? []).filter((h) => h.kind === "cleanup.run" || h.kind === "cleanup.recycle_item");
-  const lastClean = lastCompleted(cleanupRuns);
-  const lastStartup = lastCompleted(startup.data ?? []);
   const logsReady = cleanups.data !== null || startup.data !== null || tweakLog.data !== null || interruptLog.data !== null;
   const activity = mergeActivity(cleanupRuns, startup.data ?? [], tweakLog.data ?? [], interruptLog.data ?? [], 5);
 
   const s = specs.data;
-  const cores = s?.cpu.cores ?? null;
-  const threads = s?.cpu.threads ?? null;
   const memSpecs = s?.memory;
-  const memParts: string[] = [];
-  if (memSpecs?.installedBytes) memParts.push(`${formatBytes(memSpecs.installedBytes)} installed`);
-  if (memSpecs?.memoryType) memParts.push(memSpecs.memoryType);
   const speed = memSpecs?.configuredSpeedMts ?? memSpecs?.ratedSpeedMts ?? null;
-  if (speed) memParts.push(`${speed} MT/s`);
-
-  const procStatus = processCardStatus(procSummary);
-  const driveStatus = storageCardStatus(drives.data);
-  const secStatus = securityCardStatus(secSummary);
-  // Drop the "16-Core Processor" / "Eight-Core Processor" / "64-Cores" suffix: the Cores row below already says it.
-  const fullCpuName = s?.cpu.name?.trim() ?? "";
-  const cpuName = fullCpuName.replace(/\s+(?:\d+|[A-Za-z]+)-Cores?(?:\s+Processor)?\s*$/i, "") || fullCpuName;
-  const coreParts: string[] = [];
-  if (cores) coreParts.push(`${cores} cores`);
-  if (threads) coreParts.push(`${threads} threads`);
-  const memSpecParts = memParts.map((x) => x.replace(/ installed$/, ""));
-  const osName = s?.os.name?.replace(/^Microsoft\s+/, "") ?? "";
-  const osLine = [osName, s?.os.build ? `build ${s.os.build}` : null].filter((x): x is string => !!x).join(" · ");
 
   const topologySettled = topology.data !== null || topology.error !== null;
   const latest = l === null ? null : latestThreads(l.cpuThreadHistory);
@@ -577,241 +397,6 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
       </div>
     );
 
-  function driveMenuItems(d: DriveInfo): MenuItem[] {
-    const items: MenuItem[] = [
-      {
-        kind: "action",
-        label: "Defragment",
-        disabled: defragRunning || elevated !== true || confirmId === d.id,
-        onSelect: () => {
-          setConfirmId(d.id);
-          setDefragError(null);
-        },
-      },
-    ];
-    if (elevated === false) items.push({ kind: "note", label: "Needs administrator" });
-    return items;
-  }
-
-  const bodies: Record<string, { errors?: (string | null)[]; status?: { tone: Tone; text: string } | null; body: ReactNode }> = {
-    cleanup: {
-      errors: [cleanups.error],
-      body: (
-        <Stats>
-          <Stat label="Last cleanup">{cleanups.data === null ? "…" : lastClean === null ? "Never" : formatStart(lastClean)}</Stat>
-        </Stats>
-      ),
-    },
-    storage: {
-      errors: [drives.error],
-      status: driveStatus,
-      body:
-        drives.data === null ? (
-          drives.error ? null : <Loading />
-        ) : drives.data.length === 0 ? (
-          <p className="muted">No drives found.</p>
-        ) : (
-          <div className="overview-drives">
-            {drives.data.map((d) => {
-              const low = isLowSpace(d);
-              const name = driveName(d);
-              const mine = defrag?.driveId === d.id ? defrag : null;
-              const defraggable = canDefrag(d);
-              return (
-                <div
-                  key={d.id}
-                  className="overview-drive"
-                  data-drive-menu={defraggable ? "" : undefined}
-                  onContextMenu={defraggable ? driveMenu.bind(d.id).onContextMenu : undefined}
-                >
-                  <Meter
-                    label={
-                      <>
-                        {name}
-                        {d.isSystem && (
-                          <Pill tone="neutral" dot>
-                            System
-                          </Pill>
-                        )}
-                        {low && (
-                          <Pill tone="bad" dot>
-                            Low space
-                          </Pill>
-                        )}
-                      </>
-                    }
-                    ariaLabel={`${name} used`}
-                    valueText={`${formatBytes(d.free)} free of ${formatBytes(d.total)}`}
-                    percent={percentOf(d.used, d.total)}
-                    warn={low}
-                  />
-                  {defraggable && (
-                    <div className="overview-drive-action">
-                      {confirmId === d.id ? (
-                        <>
-                          <span className="muted-inline">Can take hours and can't be stopped from here.</span>
-                          <Button size="small" onClick={() => startDefrag(d.id)}>
-                            Start
-                          </Button>
-                          <Button size="small" onClick={() => setConfirmId(null)}>
-                            Cancel
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          size="small"
-                          disabled={defragRunning || elevated !== true}
-                          onClick={() => {
-                            setConfirmId(d.id);
-                            setDefragError(null);
-                          }}
-                        >
-                          Defragment
-                        </Button>
-                      )}
-                      {elevated === false && <span className="muted-inline">Needs administrator</span>}
-                      {mine && (
-                        <span className={mine.state === "failed" ? "result bad" : "muted-inline"} role="status">
-                          {defragText(mine)}
-                        </span>
-                      )}
-                      {mine?.state === "running" && (
-                        <span className="muted-inline">Runs in the background; Windows' Optimize Drives can stop it.</span>
-                      )}
-                      {defragError?.driveId === d.id && (
-                        <span role="alert" className="result bad">
-                          {defragError.message}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        ),
-    },
-    startup: {
-      errors: [startup.error],
-      body: (
-        <Stats>
-          <Stat label="Last change">{startup.data === null ? "…" : lastStartup === null ? "None" : formatStart(lastStartup)}</Stat>
-        </Stats>
-      ),
-    },
-    specs: {
-      errors: [specs.error],
-      body:
-        s === null ? (
-          specs.error ? null : <Loading />
-        ) : (
-          <Stats>
-            {cpuName && <Stat label="CPU">{cpuName}</Stat>}
-            {coreParts.length > 0 && <Stat label="Cores">{coreParts.join(" · ")}</Stat>}
-            {uniqueGpuLines(s.gpus).map((g, i) => (
-              <Stat key={i} label="GPU">
-                {g.name}
-                {g.vramBytes ? <span className="muted"> · {formatBytes(g.vramBytes)}</span> : null}
-              </Stat>
-            ))}
-            {memSpecParts.length > 0 && <Stat label="Memory">{memSpecParts.join(" · ")}</Stat>}
-            {osLine && <Stat label="Windows">{osLine}</Stat>}
-          </Stats>
-        ),
-    },
-    processes: {
-      errors: [procs.error],
-      status: procStatus,
-      body: (
-        <Stats>
-          <Stat label="Uptime">{l !== null ? formatUptime(l.uptimeSecs) : load.error ? "—" : "…"}</Stat>
-          <Stat label="Running">{procSummary !== null ? procSummary.total : procs.error ? "—" : "…"}</Stat>
-        </Stats>
-      ),
-    },
-    security: {
-      errors: [security.error],
-      status: secStatus,
-      body:
-        secSummary === null ? (
-          security.error ? null : <Loading />
-        ) : (
-          <>
-            <Stats>
-              <Stat label="Protections">
-                {secSummary.on} of {secSummary.on + secSummary.off + secSummary.unknown} on
-                {secSummary.unknown > 0 ? ` · ${secSummary.unknown} unknown` : ""}
-              </Stat>
-            </Stats>
-            {secSummary.off > 0 && (
-              <ul className="overview-pills">
-                {secSummary.offIds.slice(0, 5).map((id) => (
-                  <li key={id}>
-                    <Pill tone="bad" dot>
-                      {secLabel(id)}
-                      <span className="sr-only"> (off)</span>
-                    </Pill>
-                  </li>
-                ))}
-                {secSummary.offIds.length > 5 && <li className="muted">+{secSummary.offIds.length - 5} more</li>}
-              </ul>
-            )}
-          </>
-        ),
-    },
-    tweaks: {
-      errors: [tweaks.error],
-      body:
-        tweakSummary === null ? (
-          tweaks.error ? null : <Loading />
-        ) : (
-          <>
-            <Meter
-              label="Applied"
-              ariaLabel="Tweaks applied"
-              valueText={`${tweakSummary.applied} of ${tweakSummary.applicable}`}
-              percent={percentOf(tweakSummary.applied, tweakSummary.applicable)}
-            />
-            {tweakSummary.partial > 0 && (
-              <div>
-                <Pill tone="warn" dot>
-                  {tweakSummary.partial} partial
-                </Pill>
-              </div>
-            )}
-          </>
-        ),
-    },
-    network: {
-      errors: [net.error],
-      status: net.data ? connectivityStatus(net.data.connectivity) : null,
-      body:
-        net.data === null ? (
-          net.error ? null : (
-            <Loading />
-          )
-        ) : (
-          <Stats>
-            {networkTileStats(net.data, net.rates).map((x) => (
-              <Stat key={x.label} label={x.label}>
-                {x.value}
-              </Stat>
-            ))}
-          </Stats>
-        ),
-    },
-    settings: {
-      status: storeHealth !== null && storeHealth.kind !== "ok" ? { tone: "warn", text: historyText(storeHealth) } : null,
-      body: (
-        <Stats>
-          <Stat label="Mode">{elevated === null ? "…" : elevated ? "Administrator" : "Standard user"}</Stat>
-          <Stat label="Version">{version ?? "…"}</Stat>
-          <Stat label="Undo history">{historyText(storeHealth)}</Stat>
-        </Stats>
-      ),
-    },
-  };
-
   return (
     <section className="page overview">
       <PageHeader
@@ -822,49 +407,19 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
           </Button>
         }
       >
-        Your PC at a glance. Open any card for the full page.
+        Your PC at a glance.
       </PageHeader>
 
       <div className="overview-grid">
         <Card className="overview-monitor" title="Monitor" headingLevel={2}>
           <p className="muted card-desc">Live CPU, GPU and memory use.</p>
-          <ErrorList errors={[load.error]} />
+          <ErrorList errors={[load.error, specs.error]} />
           {monitorBody}
         </Card>
-        {OVERVIEW_CARDS.map((id) => {
-          const page = PAGES.find((p) => p.id === id);
-          if (!page) return null;
-          const b = bodies[id];
-          return (
-            <Card
-              key={id}
-              headingLevel={2}
-              title={
-                <button type="button" className="card-link" title={page.description} onClick={() => onNavigate(id)}>
-                  {page.label}
-                  <span className="card-link-chevron" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              }
-              status={
-                b?.status ? (
-                  <Pill tone={b.status.tone} dot>
-                    {b.status.text}
-                  </Pill>
-                ) : undefined
-              }
-            >
-              <p className="muted card-desc">{page.description}</p>
-              <ErrorList errors={b?.errors ?? []} />
-              {b?.body}
-            </Card>
-          );
-        })}
       </div>
 
       <Section title="Recent changes">
-        <ErrorList errors={[tweakLog.error, interruptLog.error]} />
+        <ErrorList errors={[tweaks.error, cleanups.error, startup.error, tweakLog.error, interruptLog.error]} />
         {!logsReady ? (
           <Loading />
         ) : activity.length === 0 ? (
@@ -883,17 +438,6 @@ export default function Dashboard({ active, onNavigate, elevated, version, store
           </ul>
         )}
       </Section>
-
-      {driveMenuTarget && menuDrive && (
-        <ContextMenu
-          key={`${menuDrive.id}:${driveMenuTarget.x}:${driveMenuTarget.y}`}
-          x={driveMenuTarget.x}
-          y={driveMenuTarget.y}
-          items={driveMenuItems(menuDrive)}
-          onClose={closeDriveMenu}
-          label={`${driveName(menuDrive)} actions`}
-        />
-      )}
     </section>
   );
 }

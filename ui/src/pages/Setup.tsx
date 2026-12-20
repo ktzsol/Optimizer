@@ -7,7 +7,7 @@ import { describeError } from "../lib/errors";
 import { SETUP_STEPS } from "../lib/setupText";
 
 interface Props {
-  onNavigate: (page: "updates" | "interrupts" | "tweaks") => void;
+  onNavigate: (page: "drivers" | "interrupts" | "tweaks") => void;
   /** True while the Tweaks page is planning or applying, so restarting now would interrupt it. */
   restartDisabled?: boolean;
 }
@@ -19,6 +19,7 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
   const [toolErrors, setToolErrors] = useState<Record<string, string>>({});
   const [confirmRun, setConfirmRun] = useState(false);
   const [running, setRunning] = useState(false);
+  const [wuError, setWuError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,6 +42,11 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
   function openTool(id: string) {
     setToolErrors((prev) => ({ ...prev, [id]: "" }));
     commands.openSetupTool(id).catch((e: unknown) => setToolErrors((prev) => ({ ...prev, [id]: describeError(e) })));
+  }
+
+  function openWindowsUpdate() {
+    setWuError(null);
+    commands.openWindowsUpdate().catch((e: unknown) => setWuError(describeError(e)));
   }
 
   function runScript(id: string) {
@@ -86,6 +92,21 @@ export default function Setup({ onNavigate, restartDisabled }: Props) {
                     <button type="button" className="button small primary" onClick={() => onNavigate(a.page)}>
                       {a.label}
                     </button>
+                  </div>
+                )}
+                {a.kind === "updates" && (
+                  <div className="actions">
+                    <button type="button" className="button small primary" onClick={openWindowsUpdate}>
+                      Open Windows Update
+                    </button>
+                    <button type="button" className="button small" onClick={() => onNavigate("drivers")}>
+                      Open Drivers
+                    </button>
+                    {wuError && (
+                      <span role="alert" className="result bad">
+                        {wuError}
+                      </span>
+                    )}
                   </div>
                 )}
                 {a.kind === "links" &&

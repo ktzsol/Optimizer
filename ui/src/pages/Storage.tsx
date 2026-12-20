@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   commands,
+  type DefragStatus,
   type DriveInfo,
   type NodeChildren,
   type RevealTarget,
@@ -8,11 +9,15 @@ import {
   type ScanSummary,
   type TreeNode,
 } from "../bindings";
+import { canDefrag, defragText } from "../lib/dashboardModel";
 import { describeError } from "../lib/errors";
 import { formatBytes } from "../lib/format";
 import { squarify } from "../lib/treemap";
+import { useDefrag, type DefragError } from "../lib/useDefrag";
 import { usePoll } from "../lib/usePoll";
 import { AlertDialog } from "../components/AlertDialog";
+import ContextMenu, { type MenuItem } from "../components/ContextMenu";
+import { Button, useContextMenu } from "../components/ui";
 
 const POLL_MS = 500;
 const MAP_W = 1000;
@@ -141,25 +146,52 @@ function Treemap({
   );
 }
 
+function driveName(d: Pick<DriveInfo, "id" | "label">): string {
+  return d.label ? `${d.id} ${d.label}` : d.id;
+}
+
+/** The Defragment state of the whole page, as one drive card needs it. */
+interface DefragView {
+  /** The job's status when it belongs to this drive. */
+  mine: DefragStatus | null;
+  /** Any drive is being defragmented. */
+  running: boolean;
+  elevated: boolean | null;
+  confirming: boolean;
+  error: DefragError | null;
+  onAsk: () => void;
+  onCancelAsk: () => void;
+  onStart: () => void;
+}
+
 function DriveCard({
   drive,
   busy,
   active,
   progress,
+  defrag,
   onScan,
   onCancel,
+  onContextMenu,
 }: {
   drive: DriveInfo;
   busy: boolean;
   active: boolean;
   progress: ScanProgress | null;
+  defrag: DefragView;
   onScan: () => void;
   onCancel: () => void;
+  onContextMenu?: (e: MouseEvent<HTMLElement>) => void;
 }) {
   const used = drive.total > 0 ? (drive.used / drive.total) * 100 : 0;
   const scanning = active && progress?.state === "running";
+  const defraggable = canDefrag(drive);
   return (
-    <div className={`drive-card ${active ? "active" : ""}`}>
+    <div
+      className={`drive-card ${active ? "active" : ""}`}
+      data-drive-menu={defraggable ? "" : undefined}
+      onContextMenu={defraggable ? onContextMenu : undefined}
+    >
       <div className="drive-title">
         <strong>{drive.id}</strong> {drive.label || "Local disk"}
         {drive.isSystem && <span className="chip new">system</span>}
@@ -199,11 +231,42 @@ function DriveCard({
           </div>
         </div>
       )}
+      {defraggable && (
+        <div className="drive-defrag">
+          {defrag.confirming ? (
+            <>
+              <span className="muted-inline">Can take hours and can't be stopped from here.</span>
+              <Button size="small" onClick={defrag.onStart}>
+                Start
+              </Button>
+              <Button size="small" onClick={defrag.onCancelAsk}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <Button size="small" disabled={defrag.running || defrag.elevated !== true} onClick={defrag.onAsk}>
+              Defragment
+            </Button>
+          )}
+          {defrag.elevated === false && <span className="muted-inline">Needs administrator</span>}
+          {defrag.mine && (
+            <span className={defrag.mine.state === "failed" ? "result bad" : "muted-inline"} role="status">
+              {defragText(defrag.mine)}
+            </span>
+          )}
+          {defrag.mine?.state === "running" && <span className="muted-inline">Runs in the background; Windows' Optimize Drives can stop it.</span>}
+          {defrag.error?.driveId === drive.id && (
+            <span role="alert" className="result bad">
+              {defrag.error.message}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-export default function Storage() {
+export default function Storage({ active }: { active: boolean }) {
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [drivesLoading, setDrivesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +294,37 @@ export default function Storage() {
   }, []);
 
   useEffect(loadDrives, [loadDrives]);
+
+  // Defragment: the same job, status poll and confirmation the drive cards used to have on Overview.
+  const defrag = useDefrag(active, loadDrives);
+  const [elevated, setElevated] = useState<boolean | null>(null);
+  useEffect(() => {
+    commands.ping().then(
+      (r) => setElevated(r.isElevated),
+      () => setElevated(null),
+    );
+  }, []);
+  // Right-click menu on a drive card (only drives with a Defragment button).
+  const driveMenu = useContextMenu<string>();
+  const { target: driveMenuTarget, close: closeDriveMenu } = driveMenu;
+  const menuDrive = driveMenuTarget ? drives.find((d) => d.id === driveMenuTarget.value && canDefrag(d)) : undefined;
+  // The drive can disappear from the list while its menu is open: close the menu with it.
+  useEffect(() => {
+    if (driveMenuTarget && !drivesLoading && !menuDrive) closeDriveMenu();
+  }, [driveMenuTarget, drivesLoading, menuDrive, closeDriveMenu]);
+
+  function driveMenuItems(d: DriveInfo): MenuItem[] {
+    const items: MenuItem[] = [
+      {
+        kind: "action",
+        label: "Defragment",
+        disabled: defrag.running || elevated !== true || defrag.confirmId === d.id,
+        onSelect: () => defrag.ask(d.id),
+      },
+    ];
+    if (elevated === false) items.push({ kind: "note", label: "Needs administrator" });
+    return items;
+  }
 
   const open = useCallback((id: number, nodeId: number) => {
     setPending(null);
@@ -367,11 +461,33 @@ export default function Storage() {
             busy={starting || running}
             active={progress?.driveId === d.id}
             progress={progress?.driveId === d.id ? progress : null}
+            defrag={{
+              mine: defrag.status?.driveId === d.id ? defrag.status : null,
+              running: defrag.running,
+              elevated,
+              confirming: defrag.confirmId === d.id,
+              error: defrag.error,
+              onAsk: () => defrag.ask(d.id),
+              onCancelAsk: defrag.cancel,
+              onStart: () => defrag.start(d.id),
+            }}
             onScan={() => startScan(d)}
             onCancel={cancel}
+            onContextMenu={driveMenu.bind(d.id).onContextMenu}
           />
         ))}
       </div>
+
+      {driveMenuTarget && menuDrive && (
+        <ContextMenu
+          key={`${menuDrive.id}:${driveMenuTarget.x}:${driveMenuTarget.y}`}
+          x={driveMenuTarget.x}
+          y={driveMenuTarget.y}
+          items={driveMenuItems(menuDrive)}
+          onClose={closeDriveMenu}
+          label={`${driveName(menuDrive)} actions`}
+        />
+      )}
 
       {progress?.state === "cancelled" && <p className="notice info">Scan cancelled.</p>}
 

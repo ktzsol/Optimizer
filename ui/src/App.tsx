@@ -4,21 +4,21 @@ import Dashboard from "./pages/Dashboard";
 import Processes from "./pages/Processes";
 import Startup from "./pages/Startup";
 import Services from "./pages/Services";
+import Drivers from "./pages/Drivers";
 import Setup from "./pages/Setup";
-import Specs from "./pages/Specs";
 import Usb from "./pages/Usb";
 import Network from "./pages/Network";
 import Tweaks from "./pages/Tweaks";
 import Interrupts from "./pages/Interrupts";
 import Cleanup from "./pages/Cleanup";
 import Storage from "./pages/Storage";
-import Updates from "./pages/Updates";
 import Settings from "./pages/Settings";
 import Security from "./pages/Security";
 import { DisplayConfirmHost } from "./components/DisplayConfirm";
 import TabBar from "./components/TabBar";
+import SubTabs from "./components/SubTabs";
 import { describeError } from "./lib/errors";
-import { isFillPage, pageLabel, type Page } from "./lib/pages";
+import { DEFAULT_SUB, isFillPage, pageLabel, type Page, type SubPage } from "./lib/pages";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
@@ -30,22 +30,41 @@ function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [page, setPage] = useState<Page>("dashboard");
+  // The System hub's sub-page: kept (in memory only) while another page is open.
+  const [sub, setSub] = useState<SubPage>(DEFAULT_SUB);
   const [presetsRequest, setPresetsRequest] = useState<number | null>(null);
   const [tweaksBusy, setTweaksBusy] = useState(false);
   const [storeHealth, setStoreHealth] = useState<StoreHealth | null>(null);
   const [healthDismissed, setHealthDismissed] = useState(false);
-  // Pages that keep their state while hidden are mounted on first visit, not at startup.
-  const [visited, setVisited] = useState<Set<Page>>(() => new Set<Page>(["dashboard"]));
+  // Pages that keep their state while hidden are mounted on first visit, not at startup. Keyed by page id or sub-page id.
+  const [visited, setVisited] = useState<Set<string>>(() => new Set<string>(["dashboard"]));
 
   const contentRef = useRef<HTMLElement>(null);
   const homeScroll = useRef(0);
-  const prevPage = useRef<Page>("dashboard");
+  const prevView = useRef("dashboard");
 
   function goTo(next: Page) {
     // Remember where Overview was scrolled before it gets hidden.
     if (page === "dashboard" && next !== "dashboard") homeScroll.current = contentRef.current?.scrollTop ?? 0;
-    setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+    // Opening the hub shows its remembered sub-page, so that one counts as visited too.
+    setVisited((prev) => {
+      const ids = next === "system" ? [next, sub] : [next];
+      return ids.every((id) => prev.has(id)) ? prev : new Set([...prev, ...ids]);
+    });
     setPage(next);
+  }
+
+  function selectSub(next: SubPage) {
+    setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+    setSub(next);
+  }
+
+  // Opens one System sub-page (e.g. from a button on another page).
+  function openSub(next: SubPage) {
+    if (page === "dashboard") homeScroll.current = contentRef.current?.scrollTop ?? 0;
+    setVisited((prev) => (prev.has("system") && prev.has(next) ? prev : new Set(prev).add("system").add(next)));
+    setSub(next);
+    setPage("system");
   }
 
   function navigate(next: Page) {
@@ -53,16 +72,18 @@ function App() {
   }
 
   // Runs before paint so Overview never flashes at the top. Pages other than Overview open scrolled to the top. When the change did
-  // not come from the tab bar (e.g. a button inside a page), focus moves to the page area so keyboard users start there.
+  // not come from the tab bar or the System sub-strip (e.g. a button inside a page), focus moves to the page area so keyboard users
+  // start there.
   useLayoutEffect(() => {
-    if (prevPage.current === page) return;
-    prevPage.current = page;
+    const view = page === "system" ? `system:${sub}` : page;
+    if (prevView.current === view) return;
+    prevView.current = view;
     const content = contentRef.current;
     if (!content) return;
     content.scrollTop = page === "dashboard" ? homeScroll.current : 0;
     const active = document.activeElement;
-    if (!(active instanceof Element && active.closest(".tabbar"))) content.focus({ preventScroll: true });
-  }, [page]);
+    if (!(active instanceof Element && active.closest(".tabbar, .subtabs"))) content.focus({ preventScroll: true });
+  }, [page, sub]);
 
   useEffect(() => {
     commands
@@ -90,7 +111,14 @@ function App() {
   return (
     <div className="shell">
       <TabBar page={page} onSelect={navigate} mode={elevated === null ? "" : elevated ? "Administrator" : "Standard user"} />
-      <main className="content" ref={contentRef} tabIndex={-1} aria-label={pageLabel(page)} data-layout={isFillPage(page) ? "fill" : "scroll"}>
+      {page === "system" && <SubTabs sub={sub} onSelect={selectSub} />}
+      <main
+        className="content"
+        ref={contentRef}
+        tabIndex={-1}
+        aria-label={pageLabel(page, sub)}
+        data-layout={isFillPage(page, sub) ? "fill" : "scroll"}
+      >
         <div className="content-inner">
           {storeHealth?.kind === "recovered" && !healthDismissed && (
             <p role="alert" className="notice error">
@@ -109,32 +137,30 @@ function App() {
           {/* Stays mounted so its data survives switching pages; polling runs only while it is the active page. */}
           {visited.has("dashboard") && (
             <div hidden={page !== "dashboard"}>
-              <Dashboard
-                active={page === "dashboard"}
-                onNavigate={navigate}
-                elevated={elevated}
-                version={version}
-                storeHealth={storeHealth}
-              />
+              <Dashboard active={page === "dashboard"} />
             </div>
           )}
-          {page === "processes" && <Processes elevated={elevated} />}
-          {page === "startup" && <Startup />}
-          {page === "services" && <Services />}
+          {page === "system" && sub === "processes" && <Processes elevated={elevated} />}
+          {page === "system" && sub === "startup" && <Startup />}
+          {page === "system" && sub === "services" && <Services />}
+          {page === "system" && sub === "drivers" && <Drivers />}
+          {page === "system" && sub === "usb" && <Usb />}
           {/* Setup, Tweaks and Interrupts stay mounted after the first visit so an apply in progress survives switching pages. */}
           {visited.has("setup") && (
             <div hidden={page !== "setup"}>
               <Setup
                 restartDisabled={tweaksBusy}
                 onNavigate={(p) => {
-                  if (p === "tweaks") setPresetsRequest(Date.now());
-                  goTo(p);
+                  if (p === "tweaks") {
+                    setPresetsRequest(Date.now());
+                    goTo(p);
+                  } else {
+                    openSub(p);
+                  }
                 }}
               />
             </div>
           )}
-          {page === "specs" && <Specs />}
-          {page === "usb" && <Usb />}
           {page === "network" && <Network />}
           {visited.has("tweaks") && (
             <div hidden={page !== "tweaks"}>
@@ -143,24 +169,27 @@ function App() {
           )}
           {page === "security" && <Security />}
           {visited.has("interrupts") && (
-            <div hidden={page !== "interrupts"}>
+            <div hidden={!(page === "system" && sub === "interrupts")}>
               <Interrupts />
             </div>
           )}
           {/* Stays mounted so a running scan and its results survive switching pages. */}
           <div hidden={page !== "storage"}>
-            <Storage />
+            <Storage active={page === "storage"} />
           </div>
           <div hidden={page !== "cleanup"}>
             <Cleanup />
           </div>
           {page === "settings" && (
-            <Settings settings={settings} loadError={settingsError} onRetry={loadSettings} version={version} elevated={elevated} />
+            <Settings
+              settings={settings}
+              loadError={settingsError}
+              onRetry={loadSettings}
+              version={version}
+              elevated={elevated}
+              storeHealth={storeHealth}
+            />
           )}
-          {/* Stays mounted so a running update check survives switching pages. */}
-          <div hidden={page !== "updates"}>
-            <Updates active={page === "updates"} />
-          </div>
         </div>
       </main>
       <DisplayConfirmHost />

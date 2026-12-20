@@ -84,7 +84,7 @@ pub struct HardwareInventory {
     pub bios: BiosInfo,
     pub cpus: Vec<CpuInfo>,
     pub gpus: Vec<GpuInfo>,
-    /// NET, MEDIA, SYSTEM and DISPLAY device classes only.
+    /// Every installed PnP device driver (one row per device; identical rows are merged).
     pub drivers: Vec<DeviceDriver>,
     /// `YYYY-MM-DD HH:MM` (UTC) of the last successful Windows Update search.
     pub windows_update_last_search: Option<String>,

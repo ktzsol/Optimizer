@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { McpPanel } from "../components/McpPanel";
 import { Button, Card, Dialog, KeyValue, Notice, PageHeader } from "../components/ui";
-import { commands, type AppSettings, type LegalDoc } from "../bindings";
+import { commands, type AppSettings, type LegalDoc, type StoreHealth } from "../bindings";
+import { historyText } from "../lib/dashboardModel";
 import { describeError } from "../lib/errors";
 
 const LEGAL_DOCS: { doc: LegalDoc; title: string }[] = [
@@ -17,9 +18,10 @@ type Props = {
   elevated: boolean | null;
   loadError: string | null;
   onRetry: () => void;
+  storeHealth: StoreHealth | null;
 };
 
-export default function Settings({ settings, version, elevated, loadError, onRetry }: Props) {
+export default function Settings({ settings, version, elevated, loadError, onRetry, storeHealth }: Props) {
   const [legal, setLegal] = useState<{ title: string; text: string | null; error: string | null } | null>(null);
   const legalToken = useRef(0);
 
@@ -71,12 +73,13 @@ export default function Settings({ settings, version, elevated, loadError, onRet
           rows={[
             { label: "Version", value: version ?? "-" },
             { label: "Running as", value: elevated === null ? "-" : elevated ? "Administrator" : "Standard user" },
+            { label: "Undo history", value: historyText(storeHealth) },
             {
               label: "Legal",
               value: (
                 <div className="settings-legal">
                   {LEGAL_DOCS.map((d) => (
-                    <Button key={d.doc} size="small" onClick={() => openLegal(d.doc, d.title)}>
+                    <Button key={d.doc} size="small" data-legal={d.doc} onClick={() => openLegal(d.doc, d.title)}>
                       {d.title}
                     </Button>
                   ))}

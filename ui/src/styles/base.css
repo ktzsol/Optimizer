@@ -48,15 +48,21 @@ h1 {
 
 /* ---- Shell ------------------------------------------------------------------------------------------------------- */
 
+/* One column: the tab bar, the System sub-strip when it is shown, and the page area with whatever height is left. */
 .shell {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   height: 100vh;
+}
+
+.shell > .tabbar,
+.shell > .subtabs {
+  flex: none;
 }
 
 /* The page scroller. No padding, so a sticky element with top: 0 sits flush with the top of the scroll area. */
 .content {
+  flex: 1 1 0;
   position: relative; /* contains absolutely positioned descendants (.sr-only), so they cannot extend the document */
   min-width: 0;
   min-height: 0;
@@ -157,14 +163,6 @@ h1 {
   font-weight: 600;
 }
 
-.tab-sep {
-  flex: none;
-  width: 1px;
-  height: 18px;
-  margin: 0 var(--sp-3);
-  background: var(--border);
-}
-
 .tab-more {
   display: inline-flex;
   align-items: center;
@@ -209,6 +207,76 @@ h1 {
 
 .tabbar-measure .tab {
   font-weight: 600;
+}
+
+/* ---- Sub-strip (System hub) -------------------------------------------------------------------------------------- */
+
+/* A smaller second strip under the tab bar. Its first tab lines up with the bar's first tab; it wraps instead of ever overflowing. */
+.subtabs {
+  --subtabs-h: 34px;
+  min-width: 0;
+  min-height: var(--subtabs-h);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-5);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.subtabs [role="tablist"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-2) 0;
+}
+
+.subtab {
+  flex: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h-s);
+  padding: 0 var(--sp-4);
+  border: 0;
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* A hidden bold copy of the label reserves the selected (bold) width, so selecting a sub-tab moves nothing. */
+.subtab::after {
+  content: attr(data-label);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+}
+
+.subtab:hover {
+  background: var(--hover);
+}
+
+.subtab:active {
+  background: var(--pressed);
+}
+
+.subtab[aria-selected="true"] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.subtab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 @media (max-width: 559px) {

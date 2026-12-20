@@ -1,35 +1,41 @@
 // Run with `node ui/src/lib/pages.check.ts` (Node strips the types).
-import { GROUPS, PAGES, TABS, fitTabs, isFillPage, pageLabel, pagesInGroup } from "./pages.ts";
+import { DEFAULT_SUB, SUB_TABS, TABS, fitTabs, isFillPage, pageLabel } from "./pages.ts";
 
 function check(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
 }
 
-const ids = PAGES.map((p) => p.id);
-check(new Set(ids).size === ids.length, "page ids must be unique");
+const tabIds = TABS.map((t) => t.id).join(",");
+check(new Set(TABS.map((t) => t.id)).size === TABS.length, "tab ids must be unique");
+check(
+  tabIds === "dashboard,system,storage,cleanup,network,tweaks,security,setup,settings",
+  `tabs must be in the exact order of use, got ${tabIds}`,
+);
+check(TABS[0].id === "dashboard" && TABS[TABS.length - 1].id === "settings", "Overview first, Settings last");
 
-const groupIds = new Set<string>(GROUPS.map((g) => g.id));
-for (const p of PAGES) check(groupIds.has(p.group), `unknown group for ${p.id}`);
+const subIds = SUB_TABS.map((s) => s.id).join(",");
+check(new Set(SUB_TABS.map((s) => s.id)).size === SUB_TABS.length, "sub-page ids must be unique");
+check(subIds === "processes,services,startup,drivers,usb,interrupts", `sub-pages must be in the exact order, got ${subIds}`);
+check(SUB_TABS.some((s) => s.id === DEFAULT_SUB), "the default sub-page exists");
 
-const concat = GROUPS.flatMap((g) => pagesInGroup(g.id)).map((p) => p.id);
-check(concat.length === ids.length && concat.every((id, i) => id === ids[i]), "groups must cover PAGES exactly, in order");
-const app = pagesInGroup("app").map((p) => p.id);
-check(app.length === 1 && app[0] === "settings", "settings must be the only app page");
+for (const t of [...TABS, ...SUB_TABS]) check(t.label.length > 0 && t.description.length > 0 && t.description.endsWith("."), `label and description for ${t.id}`);
 
 check(pageLabel("dashboard") === "Overview", "dashboard label");
-check(pageLabel("usb") === "USB", "usb label");
+check(pageLabel("storage") === "Storage", "storage label");
+check(pageLabel("system") === "System", "system without a sub-page is just the tab label");
+check(pageLabel("system", "drivers") === "System: Drivers", "system with a sub-page");
+check(pageLabel("system", "usb") === "System: USB", "system with the USB sub-page");
+check(pageLabel("storage", "drivers") === "Storage", "a sub-page only counts inside the hub");
 
-for (const p of PAGES) check(p.description.length > 0 && p.description.endsWith("."), `description for ${p.id}`);
+// isFillPage truth table: only System with Services or Drivers.
+for (const t of TABS) {
+  for (const s of SUB_TABS) {
+    const expected = t.id === "system" && (s.id === "services" || s.id === "drivers");
+    check(isFillPage(t.id, s.id) === expected, `isFillPage(${t.id}, ${s.id}) must be ${expected}`);
+  }
+}
 
-// Tabs: Overview first, then every page in PAGES order.
-check(TABS[0].id === "dashboard", "Overview is the first tab");
-check(
-  TABS.slice(1).length === PAGES.length && TABS.slice(1).every((t, i) => t.id === PAGES[i].id),
-  "tabs after Overview must equal PAGES in order",
-);
-check(isFillPage("dashboard") === false, "no fill pages yet");
-
-// fitTabs: widths[i] already includes the separator drawn before tab i.
+// fitTabs: widths[i] is the full width of tab i.
 const widths = [100, 80, 60, 90, 70];
 const gap = 2;
 const total = widths.reduce((a, b) => a + b, 0) + gap * (widths.length - 1); // 400 + 8 = 408
@@ -53,6 +59,11 @@ check(inequality(dropped, total - 1), "multi-drop result satisfies the inequalit
 // Exact boundary for n = 3: 100 + 80 + 60 + 2 * 3 + 116 = 362.
 check(fitTabs(widths, 362, more, gap) === 3, "boundary for three tabs");
 check(fitTabs(widths, 361, more, gap) === 2, "one pixel under the three-tab boundary");
+// Nine tabs whose widths and gaps sum to exactly the available room all fit: no More button.
+const nine = [64, 70, 66, 62, 70, 58, 66, 52, 66];
+const nineTotal = nine.reduce((a, b) => a + b, 0) + gap * (nine.length - 1);
+check(fitTabs(nine, nineTotal, more, gap) === 9, "nine tabs that sum exactly to the available width return 9");
+check(fitTabs(nine, nineTotal - 1, more, gap) < 9, "nine tabs one pixel short drop at least one");
 let threw = false;
 try {
   fitTabs([], 0, more, gap);

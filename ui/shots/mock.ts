@@ -4,8 +4,10 @@
 //
 // URL contract (see capture.mjs for the runner):
 //   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1  &mcp=on|off (default on: MCP server running)
-// Steps: nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
-// When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>' and, on a failed step, data-shots-error.
+//   &fail=<command>,<command>...  those commands reject with "Simulated failure"
+// Steps: nav:<pageId or System sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
+// When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>', data-tabs-more ("1" when the tab bar shows its More button)
+// and, on a failed step, data-shots-error.
 
 import type {
   AppSettings,
@@ -13,6 +15,7 @@ import type {
   CleanupProgress,
   CpuTopology,
   DefragStatus,
+  DeviceDriver,
   DramTimings,
   DriveInfo,
   HardwareInventory,
@@ -37,11 +40,9 @@ import type {
   SystemSpecs,
   TweakInfo,
   TweakList,
-  UpdateCheckProgress,
   UsbTopology,
-  VendorHints,
 } from "../src/bindings";
-import { PAGES } from "../src/lib/pages";
+import { SUB_TABS, TABS } from "../src/lib/pages";
 
 // ---------------------------------------------------------------------------------------------
 // Options from the URL
@@ -52,6 +53,7 @@ const STEPS_RAW = params.get("steps") ?? "";
 const SCHEME = params.get("scheme") === "dark" ? "dark" : "light";
 const ELEVATED = params.get("elevated") !== "0";
 const MCP = params.get("mcp") !== "off";
+const FAIL = new Set((params.get("fail") ?? "").split(",").map((c) => c.trim()).filter(Boolean));
 
 // ---------------------------------------------------------------------------------------------
 // Deterministic data helpers
@@ -442,6 +444,141 @@ const STORE_HEALTH: StoreHealth = { kind: "ok" };
 const PING: PingResponse = { message: "pong", appVersion: "0.8.3", isElevated: ELEVATED };
 const DEFRAG_IDLE: DefragStatus | null = null;
 
+// --- Drivers ---------------------------------------------------------------------------------
+
+// [device name, class, provider, version, date]: every class Windows reports, two rows without a class, one very long name.
+type DrvSeed = [string, string | null, string | null, string | null, string | null];
+const DRV_SEEDS: DrvSeed[] = [
+  ["ACPI Fixed Feature Button", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["ACPI Power Button", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft ACPI-Compliant Embedded Controller", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["High Precision Event Timer", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft Hyper-V Virtualization Infrastructure Driver", "SYSTEM", "Microsoft", "10.0.26100.4202", "2025-03-08"],
+  ["PCI Express Root Complex", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Composite Bus Enumerator", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft Virtual Drive Enumerator", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["NDIS Virtual Network Adapter Enumerator", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["UMBus Root Bus Enumerator", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Programmable interrupt controller", "SYSTEM", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["AMD PSP 11.0 Device", "SYSTEM", "Advanced Micro Devices, Inc.", "5.39.0.0", "2025-02-11"],
+  ["AMD SMBus", "SYSTEM", "Advanced Micro Devices, Inc.", "5.12.0.38", "2023-09-04"],
+  ["AMD GPIO Controller", "SYSTEM", "Advanced Micro Devices, Inc.", "2.2.0.130", "2023-11-17"],
+  ["HID-compliant mouse", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["HID-compliant keyboard", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["HID-compliant consumer control device", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["HID-compliant system controller", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["HID-compliant vendor-defined device", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["USB Input Device", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["HID-compliant game controller", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["I2C HID Device", "HIDCLASS", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["AMD Ryzen 7 7800X3D 8-Core Processor", "PROCESSOR", "Advanced Micro Devices, Inc.", "10.0.26100.1", "2024-06-21"],
+  ["AMD Processor Power Management", "PROCESSOR", "Advanced Micro Devices, Inc.", "1.0.0.12", "2024-10-30"],
+  ["USB Root Hub (USB 3.0)", "USB", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Generic USB Hub", "USB", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["USB Composite Device", "USB", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["AMD USB 3.20 eXtensible Host Controller - 1.10 (Microsoft)", "USB", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["USB Mass Storage Device", "USB", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Generic SuperSpeed USB Hub", "USB", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["USB Composite Device (Studio Audio Interface Pro Max with multichannel firmware loader v2.1)", "USB", "Focusrite Audio Engineering", "4.143.0.2", "2024-04-09"],
+  ["Realtek PCIe 2.5GbE Family Controller", "NET", "Realtek", "1125.21.0309.2024", "2024-03-09"],
+  ["Intel(R) Wi-Fi 6E AX210 160MHz", "NET", "Intel", "23.80.0.4", "2025-06-02"],
+  ["Microsoft Wi-Fi Direct Virtual Adapter", "NET", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["WAN Miniport (IP)", "NET", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["WAN Miniport (IPv6)", "NET", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Bluetooth Device (Personal Area Network)", "NET", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["NVIDIA High Definition Audio", "MEDIA", "NVIDIA", "1.4.2.6", "2025-09-24"],
+  ["Realtek High Definition Audio", "MEDIA", "Realtek Semiconductor Corp.", "6.0.9671.1", "2024-08-15"],
+  ["NVIDIA Virtual Audio Device (Wave Extensible) (WDM)", "MEDIA", "NVIDIA", "4.48.0.4", "2025-09-24"],
+  ["USB Audio Device", "MEDIA", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft Streaming Service Proxy", "MEDIA", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft Trusted Audio Drivers", "MEDIA", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["NVIDIA GeForce RTX 4080 SUPER", "DISPLAY", "NVIDIA", "32.0.15.7270", "2025-10-02"],
+  ["AMD Radeon(TM) Graphics", "DISPLAY", "Advanced Micro Devices, Inc.", "32.0.12033.1030", "2025-04-11"],
+  ["Microsoft Basic Display Adapter", "DISPLAY", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Generic PnP Monitor", "MONITOR", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Dell U2723QE (DisplayPort)", "MONITOR", "Dell Inc.", "10.0.26100.1", "2024-06-21"],
+  ["LG ULTRAGEAR (HDMI)", "MONITOR", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Standard NVM Express Controller", "SCSIADAPTER", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft Storage Spaces Controller", "SCSIADAPTER", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["AMD SATA Controller", "SCSIADAPTER", "Advanced Micro Devices, Inc.", "9.3.2.280", "2023-02-14"],
+  ["Intel(R) Wireless Bluetooth(R)", "BLUETOOTH", "Intel Corporation", "23.80.0.2", "2025-06-02"],
+  ["Microsoft Bluetooth Enumerator", "BLUETOOTH", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Microsoft Bluetooth LE Enumerator", "BLUETOOTH", "Microsoft", "10.0.26100.1", "2024-06-21"],
+  ["Legacy Fan Controller", "SYSTEM", null, "1.0.0.3", "2017-05-02"],
+  ["PCI Data Acquisition and Signal Processing Controller", "SYSTEM", null, null, null],
+  ["Unknown Device (vendor test board)", null, null, "0.9.1", "2019-11-20"],
+  ["Software Device", null, "Microsoft", "10.0.26100.1", "2024-06-21"],
+];
+
+/** Hand-made risk: a few medium and high rows with reasons, one unsigned, one with a Device Manager problem code. */
+const DRV_RISK: Record<string, Partial<DeviceDriver>> = {
+  "Legacy Fan Controller": {
+    isSigned: false, score: 78, risk: "high",
+    reasons: [
+      { code: "unsigned", text: "The driver is not signed.", weight: 45 },
+      { code: "old_driver", text: "The driver is more than 5 years old.", weight: 25 },
+      { code: "no_provider", text: "No provider is listed.", weight: 8 },
+    ],
+  },
+  "PCI Data Acquisition and Signal Processing Controller": {
+    problemCode: 28, score: 46, risk: "medium",
+    reasons: [
+      { code: "problem_code", text: "Windows reports a problem with this device (code 28: the drivers are not installed).", weight: 40 },
+      { code: "no_version", text: "No driver version is listed.", weight: 6 },
+    ],
+  },
+  "Microsoft Basic Display Adapter": {
+    score: 52, risk: "medium",
+    reasons: [{ code: "generic_display", text: "The generic Microsoft display driver is in use instead of the maker's driver.", weight: 52 }],
+  },
+  "AMD SATA Controller": {
+    score: 34, risk: "medium",
+    reasons: [{ code: "old_driver", text: "The driver is more than 3 years old.", weight: 34 }],
+  },
+  "Realtek PCIe 2.5GbE Family Controller": {
+    score: 22, risk: "low",
+    reasons: [{ code: "aging_driver", text: "The driver is about 2 years old.", weight: 22 }],
+  },
+  "Unknown Device (vendor test board)": {
+    isSigned: null, score: 41, risk: "medium",
+    reasons: [
+      { code: "no_class", text: "The device reports no class.", weight: 15 },
+      { code: "unknown_signature", text: "Whether the driver is signed could not be read.", weight: 26 },
+    ],
+  },
+};
+
+function buildDrivers(): DeviceDriver[] {
+  return DRV_SEEDS.map(([deviceName, deviceClass, provider, driverVersion, driverDate]): DeviceDriver => ({
+    deviceName,
+    deviceClass,
+    driverVersion,
+    driverDate,
+    provider,
+    manufacturer: provider,
+    isSigned: true,
+    score: 0,
+    risk: "low",
+    reasons: [],
+    problemCode: null,
+    ...DRV_RISK[deviceName],
+  }));
+}
+
+/** About 60 short lines of neutral placeholder licence text, two of them ~140 characters, for the legal dialog shots. */
+function buildLegalText(): string {
+  const lines: string[] = ["EXAMPLE LICENCE TEXT (placeholder for screenshots)", ""];
+  for (let i = 1; i <= 19; i++) {
+    lines.push(`${i}. Section ${i}`);
+    lines.push(`   The licensee may use the example software for personal purposes under clause ${i}.`);
+    if (i === 3) lines.push("   This sentence is deliberately long so that the dialog has to wrap it instead of scrolling sideways: the quick brown fox jumps over it.");
+    if (i === 8) lines.push("   Another deliberately long line follows, with no hurry and no meaning, only to prove that wrapping works at every window width tested.");
+    lines.push("");
+  }
+  lines.push("END OF EXAMPLE TEXT");
+  return lines.join("\n");
+}
+
 const INVENTORY: HardwareInventory = {
   collectedAt: BASE_TIME,
   os: { caption: "Microsoft Windows 11 Pro", version: "10.0.26300", build: "26300" },
@@ -450,22 +587,10 @@ const INVENTORY: HardwareInventory = {
   bios: { manufacturer: "American Megatrends International, LLC.", version: "1.A30", releaseDate: "2025-08-12" },
   cpus: [{ name: "AMD Ryzen 7 7800X3D 8-Core Processor", manufacturer: "AuthenticAMD", cores: 8, logicalProcessors: 16 }],
   gpus: [{ name: "NVIDIA GeForce RTX 4080 SUPER", vendor: "NVIDIA", driverVersion: "32.0.15.7270", driverDate: "2025-10-02" }],
-  drivers: [],
+  drivers: buildDrivers(),
   windowsUpdateLastSearch: "2026-03-13 18:02",
   warnings: [],
 };
-
-const VENDOR_HINTS: VendorHints = {
-  online: false,
-  hints: [
-    {
-      id: "gpu:0", component: "gpu", device: "NVIDIA GeForce RTX 4080 SUPER", vendor: "NVIDIA", installed: "572.70", installedDate: "2025-10-02",
-      latest: null, latestDate: null, status: "unknown", linkLabel: "nvidia.com", note: null, checkedAt: null,
-    },
-  ],
-};
-
-const UPDATE_IDLE: UpdateCheckProgress = { checkId: 1, state: "done", elapsedSecs: 4, items: [], truncated: false, error: null };
 
 const INTERRUPTS: InterruptInventory = { devices: [], warnings: [], scannedAt: BASE_TIME, durationMs: 120, elevated: ELEVATED };
 
@@ -825,6 +950,7 @@ const USB_TOPOLOGY: UsbTopology = {
 
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 
+const LEGAL_TEXT = buildLegalText();
 const LOAD = buildLoad();
 const PROCESSES = buildProcesses();
 
@@ -850,8 +976,8 @@ const HANDLERS: Record<string, Handler> = {
   list_cleanup_categories: () => CLEANUP_CATEGORIES,
   cleanup_status: () => CLEANUP_IDLE,
   hardware_inventory: () => INVENTORY,
-  vendor_hints: () => VENDOR_HINTS,
-  update_check_status: () => UPDATE_IDLE,
+  open_windows_update: () => null,
+  legal_doc: () => LEGAL_TEXT,
   list_interrupt_devices: () => INTERRUPTS,
   ethernet_settings: () => ({ adapters: [] }),
   usb_watch_active: () => true,
@@ -893,7 +1019,9 @@ function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknow
   return new Promise((resolve, reject) => {
     window.setTimeout(() => {
       try {
-        if (!handler) {
+        if (FAIL.has(cmd)) {
+          reject("Simulated failure");
+        } else if (!handler) {
           console.warn(`not mocked: ${cmd}`);
           reject(`not mocked: ${cmd}`);
         } else {
@@ -964,35 +1092,39 @@ function need<T extends Element>(selector: string, what = selector): T {
 }
 
 function labelOf(id: string): string {
-  return PAGES.find((p) => p.id === id)?.label ?? id;
+  return TABS.find((t) => t.id === id)?.label ?? id;
 }
 
-async function navTo(id: string): Promise<void> {
+/** Opens a top-level tab: its own button, or its entry in the More menu when the bar is too narrow. */
+async function navTab(id: string): Promise<void> {
   const direct = document.querySelector<HTMLElement>(`[data-page="${id}"]`);
   if (direct && visible(direct)) {
     direct.click();
     return;
   }
   const more = document.querySelector<HTMLElement>("[data-tabs-more]");
-  if (more) {
-    more.click();
+  if (!more) throw new Error(`nav:${id}: no [data-page="${id}"] tab and no [data-tabs-more] button found`);
+  more.click();
+  await afterAction();
+  const label = labelOf(id);
+  const item = Array.from(document.querySelectorAll<HTMLElement>('.ctx-menu [role="menuitemradio"]')).find(
+    (e) => (e.textContent ?? "").trim() === label,
+  );
+  if (!item) throw new Error(`nav:${id}: no "${label}" entry in the tabs overflow menu`);
+  item.click();
+}
+
+/** A top-level page id, or a System sub-page id (opens the System tab first, then the sub-page). */
+async function navTo(id: string): Promise<void> {
+  if (SUB_TABS.some((s) => s.id === id)) {
+    await navTab("system");
     await afterAction();
-    const label = labelOf(id);
-    const item = Array.from(document.querySelectorAll<HTMLElement>('.ctx-menu [role="menuitemradio"]')).find(
-      (e) => (e.textContent ?? "").trim() === label,
-    );
-    if (!item) throw new Error(`nav:${id}: no "${label}" entry in the tabs overflow menu`);
-    item.click();
+    const sub = document.querySelector<HTMLElement>(`[data-subpage="${id}"]`);
+    if (!sub) throw new Error(`nav:${id}: no [data-subpage="${id}"] button found`);
+    sub.click();
     return;
   }
-  if (id === "dashboard") {
-    const back = document.querySelector<HTMLElement>('button[aria-label="Back to Home"]');
-    if (back) back.click();
-    return; // Legacy shell without that button: already on Home.
-  }
-  const card = document.querySelector<HTMLElement>(`[data-page-card="${id}"]`);
-  if (!card) throw new Error(`nav:${id}: no [data-page], [data-tabs-more] entry or [data-page-card] found`);
-  card.click();
+  await navTab(id);
 }
 
 function centre(el: Element): { x: number; y: number } {
@@ -1094,10 +1226,12 @@ async function drive(): Promise<void> {
     await frame();
     root.dataset.hscroll = JSON.stringify(audit());
     root.dataset.docscroll = docScroll() ? "1" : "0";
+    root.dataset.tabsMore = document.querySelector("[data-tabs-more]") ? "1" : "0";
   } catch (e) {
     root.dataset.shotsError = e instanceof Error ? e.message : String(e);
     root.dataset.hscroll = JSON.stringify(audit());
     root.dataset.docscroll = docScroll() ? "1" : "0";
+    root.dataset.tabsMore = document.querySelector("[data-tabs-more]") ? "1" : "0";
   }
   root.dataset.shotsReady = "1";
 }

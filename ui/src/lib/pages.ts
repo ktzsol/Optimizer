@@ -1,78 +1,55 @@
-export type Page =
-  | "dashboard"
-  | "setup"
-  | "updates"
-  | "cleanup"
-  | "storage"
-  | "startup"
-  | "specs"
-  | "network"
-  | "processes"
-  | "security"
-  | "tweaks"
-  | "services"
-  | "usb"
-  | "interrupts"
-  | "settings";
+export type Page = "dashboard" | "system" | "storage" | "cleanup" | "network" | "tweaks" | "security" | "setup" | "settings";
 
-export type PageGroup = "everyday" | "system" | "advanced" | "app";
+/** Pages of the System hub, shown behind a second tab strip. */
+export type SubPage = "processes" | "services" | "startup" | "drivers" | "usb" | "interrupts";
 
-export type PageMeta = { id: Exclude<Page, "dashboard">; label: string; description: string; group: PageGroup };
+export type TabItem = { id: Page; label: string; description: string };
+export type SubTabItem = { id: SubPage; label: string; description: string };
 
 export const OVERVIEW_LABEL = "Overview";
 export const OVERVIEW_DESCRIPTION = "Your PC at a glance.";
 
-export type TabItem = { id: Page; label: string; description: string; group: PageGroup | "overview" };
-
-export const GROUPS: { id: PageGroup; title: string }[] = [
-  { id: "everyday", title: "Everyday" },
-  { id: "system", title: "Your system" },
-  { id: "advanced", title: "Advanced" },
-  { id: "app", title: "App" },
-];
-
-// Order rule: most used / least technical first, most technical last; Settings always last. Overview shows its summary cards in dashboardModel.OVERVIEW_CARDS order.
-export const PAGES: PageMeta[] = [
-  { id: "setup", group: "everyday", label: "Setup", description: "Checklist for a fresh Windows install." },
-  { id: "updates", group: "everyday", label: "Updates", description: "Check Windows Update and driver updates." },
-  { id: "cleanup", group: "everyday", label: "Cleanup", description: "Free space by deleting temporary and cache files." },
-  { id: "storage", group: "everyday", label: "Storage", description: "See what is using space on each drive." },
-  { id: "startup", group: "everyday", label: "Startup", description: "Control what runs when Windows starts." },
-  { id: "processes", group: "everyday", label: "Processes", description: "What is running now, with suspicious items flagged." },
-  { id: "specs", group: "system", label: "System", description: "Detailed hardware and Windows information." },
-  { id: "network", group: "system", label: "Network", description: "Adapters, link speed, addresses and live traffic." },
-  { id: "security", group: "system", label: "Security", description: "Windows protections and whether they are on." },
-  { id: "tweaks", group: "system", label: "Tweaks", description: "Apply a preset, or apply and undo single Windows tweaks." },
-  { id: "services", group: "advanced", label: "Services", description: "Every Windows service: start, stop or change how it starts." },
-  { id: "usb", group: "advanced", label: "USB", description: "USB controllers, devices and polling rates." },
-  { id: "interrupts", group: "advanced", label: "Interrupts", description: "Device interrupt modes and CPU affinity." },
-  { id: "settings", group: "app", label: "Settings", description: "App info, network hosts and legal documents." },
-];
-
-export function pageLabel(p: Page): string {
-  if (p === "dashboard") return OVERVIEW_LABEL;
-  return PAGES.find((m) => m.id === p)?.label ?? p;
-}
-
-export function pagesInGroup(g: PageGroup): PageMeta[] {
-  return PAGES.filter((m) => m.group === g);
-}
-
-/** Overview first, then PAGES in their existing order. */
+// Order rule: order of use, most used first; Settings always last.
 export const TABS: TabItem[] = [
-  { id: "dashboard", label: OVERVIEW_LABEL, description: OVERVIEW_DESCRIPTION, group: "overview" },
-  ...PAGES.map((m): TabItem => ({ id: m.id, label: m.label, description: m.description, group: m.group })),
+  { id: "dashboard", label: OVERVIEW_LABEL, description: OVERVIEW_DESCRIPTION },
+  { id: "system", label: "System", description: "Processes, services, startup items, drivers, USB and interrupts." },
+  { id: "storage", label: "Storage", description: "See what is using space on each drive." },
+  { id: "cleanup", label: "Cleanup", description: "Free space by deleting temporary and cache files." },
+  { id: "network", label: "Network", description: "Adapters, link speed, addresses and live traffic." },
+  { id: "tweaks", label: "Tweaks", description: "Apply a preset, or apply and undo single Windows tweaks." },
+  { id: "security", label: "Security", description: "Windows protections and whether they are on." },
+  { id: "setup", label: "Setup", description: "Checklist for a fresh Windows install." },
+  { id: "settings", label: "Settings", description: "App info, network hosts and legal documents." },
 ];
+
+export const SUB_TABS: SubTabItem[] = [
+  { id: "processes", label: "Processes", description: "What is running now, with suspicious items flagged." },
+  { id: "services", label: "Services", description: "Every Windows service: start, stop or change how it starts." },
+  { id: "startup", label: "Startup", description: "Control what runs when Windows starts." },
+  { id: "drivers", label: "Drivers", description: "Installed device drivers, with the ones that need attention flagged." },
+  { id: "usb", label: "USB", description: "USB controllers, devices and polling rates." },
+  { id: "interrupts", label: "Interrupts", description: "Device interrupt modes and CPU affinity." },
+];
+
+export const DEFAULT_SUB: SubPage = "processes";
+
+/** The label of the page on screen; inside the System hub it names the sub-page too. */
+export function pageLabel(p: Page, sub?: SubPage): string {
+  const tab = TABS.find((t) => t.id === p)?.label ?? p;
+  if (p === "system" && sub !== undefined) return `${tab}: ${SUB_TABS.find((s) => s.id === sub)?.label ?? sub}`;
+  return tab;
+}
+
+/** Sub-pages whose root fills the content height and scrolls inside itself (Processes and Startup join in the next step). */
+const FILL_SUBS: ReadonlySet<SubPage> = new Set<SubPage>(["services", "drivers"]);
 
 /** Pages whose root fills the content height and scrolls inside itself. */
-export const FILL_PAGES: ReadonlySet<Page> = new Set<Page>(["services"]);
-
-export function isFillPage(p: Page): boolean {
-  return FILL_PAGES.has(p);
+export function isFillPage(p: Page, sub: SubPage): boolean {
+  return p === "system" && FILL_SUBS.has(sub);
 }
 
 /**
- * How many leading tabs are shown in the bar. widths[i] is tab i's full width including the group separator drawn before it.
+ * How many leading tabs are shown in the bar. widths[i] is tab i's full width.
  * All tabs fit when sum(widths) + gap * (widths.length - 1) <= available: return widths.length (no More button).
  * Otherwise return the largest n >= 1 with sum(widths[0..n)) + gap * n + moreWidth <= available; never less than 1.
  */
