@@ -53,6 +53,7 @@ fn ipc_builder() -> Builder<tauri::Wry> {
             commands::hardware_inventory,
             commands::system_specs,
             commands::disk_health,
+            commands::disk_info,
             commands::cpu_topology,
             commands::usb_topology,
             commands::network_status,

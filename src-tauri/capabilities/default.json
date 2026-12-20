@@ -36,6 +36,7 @@
     "allow-hardware-inventory",
     "allow-system-specs",
     "allow-disk-health",
+    "allow-disk-info",
     "allow-cpu-topology",
     "allow-usb-topology",
     "allow-network-status",

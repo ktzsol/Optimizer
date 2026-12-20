@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "hardware_inventory",
     "system_specs",
     "disk_health",
+    "disk_info",
     "cpu_topology",
     "usb_topology",
     "network_status",

@@ -6,6 +6,7 @@ mod codename;
 mod cpu_temp;
 pub use cpu_temp::CpuTempReader;
 mod cpuid;
+mod diskinfo;
 mod disks;
 mod gpu;
 mod imc_intel;
@@ -279,6 +280,16 @@ pub fn disk_details() -> Result<Vec<DiskDetail>, String> {
     let _guard = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let set = probe_disks()?;
     Ok(set.probes.iter().map(|p| resolve_probe(p, &set)).collect())
+}
+
+/// Blocking; never panics. Per-disk extras for the Disk detail view: PCIe / SATA link, sector sizes, TRIM,
+/// write cache, volumes, temperature thresholds, the full NVMe health log and the SATA SMART table. Same disk
+/// order as `disk_details`. Call it when a disk view opens or is refreshed, not on a timer (a SATA SMART read
+/// may spin up a sleeping HDD). Read-only apart from the elevated SATA fallback's whitelisted read commands.
+/// `Err` only when MSFT_PhysicalDisk itself cannot be read.
+pub fn disk_info() -> Result<Vec<core_types::DiskInfo>, String> {
+    let _guard = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    diskinfo::collect()
 }
 
 static TIMINGS_LOCK: Mutex<()> = Mutex::new(());

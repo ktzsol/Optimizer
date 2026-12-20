@@ -96,6 +96,11 @@ export const commands = {
 	systemSpecs: () => __TAURI_INVOKE<SystemSpecs>("system_specs"),
 	/**  Per-disk DRAM (NVMe HMB) and health. Opens each physical drive read-only. Read-only. */
 	diskHealth: () => __TAURI_INVOKE<DiskDetail[]>("disk_health"),
+	/**
+	 *  Extra per-disk readings for the Disk detail view (link, sectors, TRIM, volumes, thresholds, NVMe log,
+	 *  SATA SMART table). Call when a disk view opens or refreshes, not on a timer. Read-only.
+	 */
+	diskInfo: () => __TAURI_INVOKE<DiskInfo[]>("disk_info"),
 	/**  L3 (CCD) groups and per-core CPU masks of processor group 0. Read-only. */
 	cpuTopology: () => __TAURI_INVOKE<CpuTopology>("cpu_topology"),
 	/**  USB host controllers, hubs, ports (including empty ones) and attached devices. Read-only. */
@@ -540,6 +545,46 @@ export type DiskHealth = {
 
 export type DiskHealthStatus = "ok" | "needsAdmin" | "notReported" | "failed";
 
+/**
+ *  Extra readings of one physical disk, in the same order as `disk_health` / `system_specs` disks.
+ *  Absent readings are `None` / empty, never 0.
+ */
+export type DiskInfo = {
+	/**  MSFT_PhysicalDisk.DeviceId (the `\\.\PhysicalDriveN` number). */
+	diskNumber: number | null,
+	/**  Same string as `DiskSpecs.model`, for matching. */
+	model: string | null,
+	/**  Same as `DiskSpecs.size_bytes`. */
+	sizeBytes: number | null,
+	/**  Same as `DiskSpecs.firmware`. */
+	firmware: string | null,
+	/**  "NVMe" | "SATA" | another bus label, as `DiskSpecs.bus_type`. */
+	interface: string | null,
+	/**  Current PCIe generation 1..=6. */
+	pcieGen: number | null,
+	/**  Current PCIe lanes. */
+	pcieWidth: number | null,
+	pcieGenMax: number | null,
+	pcieWidthMax: number | null,
+	/**  Current negotiated SATA speed: 1.5, 3.0 or 6.0. */
+	sataGbps: number | null,
+	/**  Highest supported SATA speed. */
+	sataGbpsMax: number | null,
+	logicalSectorBytes: number | null,
+	physicalSectorBytes: number | null,
+	trimEnabled: boolean | null,
+	/**  `None` when the driver reports Unknown. */
+	writeCacheEnabled: boolean | null,
+	volumes: DiskVolume[],
+	tempWarningC: number | null,
+	tempCriticalC: number | null,
+	/**  NVMe only. */
+	nvmeLog: NvmeHealthLog | null,
+	/**  Status of the SATA SMART attribute table. */
+	smartStatus: SmartStatus,
+	smartAttributes: SmartAttribute[],
+};
+
 export type DiskSpecs = {
 	model: string | null,
 	sizeBytes: number | null,
@@ -548,6 +593,15 @@ export type DiskSpecs = {
 	/**  NVMe, SATA, USB, SAS, RAID, SCSI, SD, MMC or Virtual. */
 	busType: string | null,
 	firmware: string | null,
+};
+
+/**  One volume that lives (at least partly) on a disk. */
+export type DiskVolume = {
+	/**  Drive letters / folders such as `C:\`. */
+	mountPoints: string[],
+	label: string | null,
+	fileSystem: string | null,
+	sizeBytes: number | null,
 };
 
 /**  A refresh-rate change waiting for the user's "keep it" answer before it is put back. */
@@ -1035,6 +1089,41 @@ export type NodeKind = "directory" | "file" |
 /**  A folder that couldn't be listed (access denied, vanished, partial listing). */
 "unreadable";
 
+/**  The full NVMe SMART / Health Information log (log page 02h). */
+export type NvmeHealthLog = {
+	criticalWarning: number,
+	/**  Kelvin - 273; `None` when the raw value is 0. */
+	compositeTempC: number | null,
+	availableSparePct: number,
+	spareThresholdPct: number,
+	percentageUsed: number,
+	/**  Raw units (1 unit = 512 000 bytes), saturating. */
+	dataUnitsRead: number,
+	dataUnitsWritten: number,
+	hostReadCommands: number,
+	hostWriteCommands: number,
+	controllerBusyMinutes: number,
+	powerCycles: number,
+	powerOnHours: number,
+	unsafeShutdowns: number,
+	mediaErrors: number,
+	errorLogEntries: number,
+	warningTempMinutes: number,
+	criticalTempMinutes: number,
+	/**  Only sensors whose raw value is not 0. */
+	tempSensors: NvmeTempSensor[],
+	thermalTransitions1: number,
+	thermalTransitions2: number,
+	thermalTime1S: number,
+	thermalTime2S: number,
+};
+
+export type NvmeTempSensor = {
+	/**  1..=8. */
+	index: number,
+	tempC: number,
+};
+
 export type OsInfo = {
 	caption: string | null,
 	version: string | null,
@@ -1354,6 +1443,26 @@ export type SignatureStatus =
 "packaged" | 
 /**  Couldn't be checked (path unreadable, file gone, API error). */
 "unknown";
+
+/**  One ATA SMART attribute. */
+export type SmartAttribute = {
+	id: number,
+	/**  English name of a well-known id; `None` if unknown. */
+	name: string | null,
+	/**  Flags bit 0. */
+	preFail: boolean,
+	flags: number,
+	current: number,
+	worst: number,
+	/**  `None` if thresholds are unavailable or the id is missing there. */
+	threshold: number | null,
+	/**  48-bit little-endian raw value. */
+	raw: number,
+};
+
+export type SmartStatus = "ok" | "needsAdmin" | "notReported" | 
+/**  NVMe and other buses: no ATA SMART table. */
+"notApplicable" | "failed";
 
 /**  The four start types the Services page may set. */
 export type StartTypeChoice = "automatic" | "automaticDelayed" | "manual" | "disabled";

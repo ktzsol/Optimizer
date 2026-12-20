@@ -8,7 +8,7 @@ use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
     ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
-    DiskDetail, DramTimings, LegalDoc, McpActivityEntry, McpStatus, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
+    DiskDetail, DiskInfo, DramTimings, LegalDoc, McpActivityEntry, McpStatus, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
 };
 use interrupts::{InterruptsContext, InterruptsService};
 use startup::StartupService;
@@ -355,6 +355,14 @@ pub async fn system_specs() -> Result<SystemSpecs, AppError> {
 #[specta::specta]
 pub async fn disk_health() -> Result<Vec<DiskDetail>, AppError> {
     blocking(updates::specs::disk_details).await?.map_err(AppError::Internal)
+}
+
+/// Extra per-disk readings for the Disk detail view (link, sectors, TRIM, volumes, thresholds, NVMe log,
+/// SATA SMART table). Call when a disk view opens or refreshes, not on a timer. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_info() -> Result<Vec<DiskInfo>, AppError> {
+    blocking(updates::specs::disk_info).await?.map_err(AppError::Internal)
 }
 
 /// L3 (CCD) groups and per-core CPU masks of processor group 0. Read-only.
