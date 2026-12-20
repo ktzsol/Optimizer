@@ -121,6 +121,19 @@ check(!m.stop && m.note === "Needs administrator", "elevation unknown counts as 
 m = menuState(running, true, true);
 check(!m.start && !m.stop && !m.restart && !m.startTypes && m.current === "automatic", "busy: everything off");
 
+// backend refuses every action on the service
+const REFUSED = "Windows needs this service, so Optimizer never changes it.";
+const refusedSvc = svc("rf", { status: "running", pid: 7, startType: "automatic", actionsBlockedReason: REFUSED });
+m = menuState(refusedSvc, true, false);
+check(!m.start && !m.stop && !m.restart && !m.startTypes, "refused + elevated: everything off");
+check(m.note === REFUSED && m.current === "automatic", "refused + elevated: note is the reason, current type kept");
+m = menuState(refusedSvc, false, false);
+check(m.note === "Needs administrator", "refused + not elevated: administrator note wins");
+m = menuState(svc("rf2", { managedBy: "X", startTypeBlockedReason: "Managed by the tweak “X”.", actionsBlockedReason: REFUSED }), true, false);
+check(m.note === REFUSED, "refused + start type blocked: the refusal reason wins");
+m = menuState(svc("rf3", { status: "running", pid: 5, startType: "automatic" }), true, false);
+check(!m.start && m.stop && m.restart && m.startTypes && m.current === "automatic" && m.note === null, "actionsBlockedReason omitted behaves as before");
+
 // errors
 check(errorMessage({ kind: "refused", message: "Couldn't stop “X”: nope." }) === "Couldn't stop “X”: nope.", "AppError message only");
 check(errorMessage("plain string") === "plain string", "string error");

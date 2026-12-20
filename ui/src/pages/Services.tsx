@@ -146,7 +146,7 @@ export default function Services() {
         }),
       ),
     ];
-    if (state.note) items.push({ kind: "note", label: state.note, title: row.startTypeBlockedReason ?? undefined });
+    if (state.note) items.push({ kind: "note", label: state.note, title: row.actionsBlockedReason ?? row.startTypeBlockedReason ?? undefined });
     return items;
   }
 
@@ -230,7 +230,7 @@ export default function Services() {
                 {visible.map((s) => {
                   const tone = statusTone(s.status);
                   return (
-                    <tr key={s.name} tabIndex={0} className={`svc-row${menuTarget?.value === s.name ? " open" : ""}`} {...menu.bind(s.name)}>
+                    <tr key={s.name} data-service={s.name} tabIndex={0} className={`svc-row${menuTarget?.value === s.name ? " open" : ""}`} {...menu.bind(s.name)}>
                       <td className="svc-c-display" title={s.displayName}>
                         <div className="svc-cell-flex">
                           <span className="svc-name-text">{s.displayName}</span>

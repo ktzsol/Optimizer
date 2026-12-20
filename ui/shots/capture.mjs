@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------------------------
 // What to capture. Plain data: add pages or shots by adding lines.
-//   steps: see mock.ts (nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | wait:<ms>)
+//   steps: see mock.ts (nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>)
 // ---------------------------------------------------------------------------------------------
 
 export const SHOTS = [
@@ -34,6 +34,17 @@ export const SHOTS = [
   { name: "services-menu", steps: "nav:services;context:.svc-row:nth-of-type(6)", width: 1400, height: 900 },
   { name: "services-filter", steps: "nav:services;click:.select-button", width: 900, height: 560 },
   { name: "services-standard-user", steps: "nav:services", width: 900, height: 560, elevated: 0 },
+  { name: "services-blocked-menu", steps: 'nav:services;context:.svc-row[data-service="BDESVC"]', width: 1400, height: 900 },
+  { name: "services-blocked-menu", steps: 'nav:services;context:.svc-row[data-service="BDESVC"]', width: 900, height: 560 },
+  { name: "settings", steps: "nav:settings", width: 1400, height: 900 },
+  { name: "settings", steps: "nav:settings", width: 900, height: 560 },
+  { name: "settings-mcp", steps: "nav:settings;show:.mcp-panel", width: 1400, height: 900 },
+  { name: "settings-mcp", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560 },
+  { name: "settings-mcp", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560, scheme: "dark" },
+  { name: "settings-mcp-end", steps: "nav:settings;scroll:main.content:99999", width: 1400, height: 900 },
+  { name: "settings-mcp-end", steps: "nav:settings;scroll:main.content:99999", width: 900, height: 560 },
+  { name: "settings-mcp-off", steps: "nav:settings;show:.mcp-panel", width: 900, height: 560, mcp: "off" },
+  { name: "settings-mcp-regenerate", steps: "nav:settings;show:.mcp-panel;click:[data-mcp-regenerate]", width: 900, height: 560 },
   { name: "tabs-more", steps: "click:[data-tabs-more]", width: 900, height: 560 },
   { name: "tabs-more", steps: "click:[data-tabs-more]", width: 1100, height: 720 },
   { name: "tabs", steps: "", width: 1400, height: 900, scheme: "dark" },
@@ -42,6 +53,7 @@ export const SHOTS = [
 export const AUDITS = [
   { page: "dashboard", widths: [1400, 1100, 900, 640], height: 720 },
   { page: "services", widths: [1400, 1100, 900, 640], height: 720 },
+  { page: "settings", widths: [1400, 1100, 900, 640], height: 720 },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -221,7 +233,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1 }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -241,7 +253,7 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1 }, 
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated) })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);

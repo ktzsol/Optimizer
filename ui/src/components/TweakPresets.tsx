@@ -2,7 +2,6 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands, type SetupProfile, type TweakInfo, type TweakPlan, type TweakRunResult } from "../bindings";
 import { describeError } from "../lib/errors";
-import { presetSelection } from "../lib/setupText";
 import { TWEAK_PROGRESS_EVENT, type StepProgress, type TweakProgress } from "../lib/tweakProgress";
 import { explorerOutcome, presetGroups, restartText } from "../lib/tweakText";
 import { AlertDialog } from "./AlertDialog";
@@ -60,13 +59,11 @@ export function TweakPresets({ profiles, loadError, tweaks, disabled, onBusyChan
     setRestorePoint(true);
     setPreset({ profileId: p.id, phase: "planning", error: null, result: null, skipped: 0, nothing: false, titles: {}, plan: null, progress: null });
     try {
-      const list = await commands.listTweaks();
-      const { selection, skipped } = presetSelection(list.tweaks, p.tweakIds);
-      if (selection.size === 0) {
+      const { plan, skipped } = await commands.planPreset(p.id);
+      if (plan === null) {
         setPreset({ profileId: p.id, phase: null, error: null, result: null, skipped: skipped.length, nothing: true, titles: {}, plan: null, progress: null });
         return;
       }
-      const plan = await commands.planTweaks([...selection].map(([id, action]) => ({ id, action })));
       const titles: Record<string, string> = {};
       for (const item of plan.items) titles[item.id] = item.title;
       setPreset({ profileId: p.id, phase: "confirm", error: null, result: null, skipped: skipped.length, nothing: false, titles, plan, progress: null });

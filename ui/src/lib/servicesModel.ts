@@ -144,13 +144,22 @@ const CHOICE_OF: Partial<Record<ServiceStartType, StartTypeChoice>> = {
   disabled: "disabled",
 };
 
-/** What the right-click menu of one service may do right now. Everything is off without administrator rights or while busy. */
+/** What the right-click menu of one service may do right now. Everything is off without administrator rights, while busy, or when the backend refuses every action on the service (its sentence becomes the note). */
 export function menuState(svc: ServiceInfo, elevated: boolean | null, busy: boolean): MenuState {
   const current = CHOICE_OF[svc.startType] ?? null;
   const blocked = svc.startTypeBlockedReason !== null;
+  const refused = svc.actionsBlockedReason ?? null;
   const note =
-    elevated !== true ? "Needs administrator" : blocked ? (svc.managedBy ? `Managed by ${svc.managedBy}` : "Managed by a tweak") : null;
-  if (elevated !== true || busy) {
+    elevated !== true
+      ? "Needs administrator"
+      : refused !== null
+        ? refused
+        : blocked
+          ? svc.managedBy
+            ? `Managed by ${svc.managedBy}`
+            : "Managed by a tweak"
+          : null;
+  if (elevated !== true || busy || refused !== null) {
     return { start: false, stop: false, restart: false, startTypes: false, current, note };
   }
   const running = svc.status === "running";

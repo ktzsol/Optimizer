@@ -3,8 +3,8 @@
 // app renders unchanged. Never imported by the app itself; the harness is outside tsconfig `include`.
 //
 // URL contract (see capture.mjs for the runner):
-//   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1
-// Steps: nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | wait:<ms>
+//   ?steps=<step>;<step>...  &scheme=light|dark  &elevated=0|1  &mcp=on|off (default on: MCP server running)
+// Steps: nav:<pageId> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms>
 // When done, <html> gets data-shots-ready="1", data-hscroll='<JSON>' and, on a failed step, data-shots-error.
 
 import type {
@@ -18,6 +18,8 @@ import type {
   HardwareInventory,
   InterruptInventory,
   JournalEntry,
+  McpActivityEntry,
+  McpStatus,
   NetAdapter,
   NetworkStatus,
   PingResponse,
@@ -49,6 +51,7 @@ const params = new URLSearchParams(window.location.search);
 const STEPS_RAW = params.get("steps") ?? "";
 const SCHEME = params.get("scheme") === "dark" ? "dark" : "light";
 const ELEVATED = params.get("elevated") !== "0";
+const MCP = params.get("mcp") !== "off";
 
 // ---------------------------------------------------------------------------------------------
 // Deterministic data helpers
@@ -546,6 +549,7 @@ function buildServices(): ServiceInfo[] {
   by("Audiosrv").canStop = true;
   by("BDESVC").managedBy = "Turn off BitLocker background service";
   by("BDESVC").startType = "manual";
+  by("BDESVC").actionsBlockedReason = "Windows needs this service, so Optimizer never changes it.";
   by("Spooler").managedBy = "Turn off Print Spooler";
   by("Spooler").startType = "disabled";
   by("Spooler").status = "stopped";
@@ -564,6 +568,34 @@ function buildServices(): ServiceInfo[] {
 }
 
 const SERVICES = buildServices();
+
+// --- MCP (Settings page) ----------------------------------------------------------------------
+
+const MCP_STATUS: McpStatus = {
+  enabled: MCP,
+  writeEnabled: MCP,
+  running: MCP,
+  port: 47391,
+  endpoint: "http://127.0.0.1:47391/mcp",
+  token: "k3Jm9xQ2vT7bLp4WzR8nYc6HsD1fGa5uEoXiNqVtBhM",
+  error: null,
+  persisted: true,
+};
+
+// BASE_TIME is in seconds, like `McpActivityEntry.at`.
+const MCP_ACTIVITY: McpActivityEntry[] = [
+  { at: BASE_TIME - 120, tool: "control_service", target: "lmhosts: restart", outcome: "ok", message: null },
+  { at: BASE_TIME - 900, tool: "set_service_start_type", target: "BDESVC: disabled", outcome: "refused", message: "Windows needs this service, so Optimizer never changes it." },
+  { at: BASE_TIME - 3600, tool: "apply_tweaks", target: "tweak.t03, tweak.t06", outcome: "ok", message: null },
+  {
+    at: BASE_TIME - 7200,
+    tool: "set_startup_enabled",
+    target: "UpdaterHelper: off",
+    outcome: "failed",
+    message: "Couldn't turn off the scheduled task \\Vendor\\UpdaterHelper because Windows reported that access to C:\\ProgramData\\Vendor\\helper.exe was denied (0x80070005).",
+  },
+  { at: BASE_TIME - 86400, tool: "control_service", target: "Spooler: start", outcome: "ok", message: null },
+];
 
 // ---------------------------------------------------------------------------------------------
 // Setup, Startup and USB fixtures (small: they only need to render the pages plausibly)
@@ -829,6 +861,20 @@ const HANDLERS: Record<string, Handler> = {
   usb_topology: () => USB_TOPOLOGY,
   control_service: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
   set_service_start_type: (a) => SERVICES.find((s) => s.name === a?.name) ?? Promise.reject("not found"),
+  // Copies, so React sees a new object after a change.
+  mcp_status: () => ({ ...MCP_STATUS }),
+  mcp_activity: () => (MCP ? MCP_ACTIVITY : []),
+  mcp_set_enabled: (a) => {
+    MCP_STATUS.enabled = a?.enabled === true;
+    MCP_STATUS.running = MCP_STATUS.enabled;
+    return { ...MCP_STATUS };
+  },
+  mcp_set_write_enabled: (a) => {
+    MCP_STATUS.writeEnabled = a?.enabled === true;
+    return { ...MCP_STATUS };
+  },
+  mcp_regenerate_token: () => ({ ...MCP_STATUS }),
+  plan_preset: (a) => ({ profileId: a?.profileId, plan: null, skipped: [] }),
   // Event plugin.
   "plugin:event|listen": () => ++eventId,
   "plugin:event|unlisten": () => null,
@@ -990,6 +1036,9 @@ async function runStep(step: string): Promise<void> {
       (sel === "auto" ? scrollParent() : need<HTMLElement>(sel)).scrollTop = px;
       break;
     }
+    case "show":
+      need<HTMLElement>(rest).scrollIntoView({ block: "start" });
+      break;
     case "wait":
       await sleep(Number(rest) || 0);
       return;

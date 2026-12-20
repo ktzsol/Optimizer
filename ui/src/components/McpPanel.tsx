@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { commands, type McpActivityEntry, type McpStatus } from "../bindings";
 import { describeError } from "../lib/errors";
+import { Button, Card, Dialog, Group, GroupRow, Notice, Pill, Switch } from "./ui";
 
 const POLL_MS = 3000;
-const WRAP = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 
 /** Four dots and the last four characters, so the token can be recognised without being shown. */
 function mask(token: string): string {
@@ -39,6 +39,8 @@ export function McpPanel() {
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const alive = useRef(true);
+  const connectId = useId();
+  const writeId = useId();
 
   const refresh = useCallback(() => {
     Promise.all([commands.mcpStatus(), commands.mcpActivity(20)])
@@ -99,92 +101,112 @@ export function McpPanel() {
 
   function snippet(label: string, title: string, real: string, display: string) {
     return (
-      <div>
-        <p className="muted-inline">{title}</p>
-        <pre style={WRAP}>{display}</pre>
-        <button type="button" className="button small" onClick={() => copy(label, real)}>
-          {copied === label ? "Copied" : "Copy"}
-        </button>
+      <div className="mcp-snippet">
+        <div className="mcp-snippet-head">
+          <span className="muted-inline">{title}</span>
+          <Button size="small" onClick={() => copy(label, real)}>
+            {copied === label ? "Copied" : "Copy"}
+          </Button>
+        </div>
+        <pre className="mcp-code">{display}</pre>
       </div>
     );
   }
 
+  const startFailed = status !== null && status.error !== null && status.enabled && !status.running;
+
   return (
-    <div className="panel spaced">
-      <h2>AI agents (MCP)</h2>
+    <Card
+      title="AI agents (MCP)"
+      className="mcp-panel"
+      status={
+        status !== null && !startFailed ? (
+          <Pill dot tone={status.running ? "good" : "neutral"}>
+            {status.running ? `Running on 127.0.0.1:${status.port}` : "Off"}
+          </Pill>
+        ) : undefined
+      }
+    >
       {status === null ? (
         error === null ? (
           <p className="muted-inline">Loading&hellip;</p>
         ) : (
           <>
-            <p role="alert" className="notice error">
+            <Notice tone="error" role="alert">
               {error}
-            </p>
-            <button type="button" className="button small" onClick={refresh}>
+            </Notice>
+            <Button size="small" onClick={refresh}>
               Retry
-            </button>
+            </Button>
           </>
         )
       ) : (
         <>
-          <label className="check-row">
-            <input type="checkbox" checked={status.enabled} disabled={busy} onChange={(e) => change(() => commands.mcpSetEnabled(e.currentTarget.checked))} />
-            Allow AI agents to connect (MCP server)
-          </label>
-          <p className="muted-inline" style={WRAP}>
-            Runs a Model Context Protocol server on this PC while Optimizer is open, at {status.endpoint}. Only programs on this PC that have the token below can connect.
-            Connected agents can read what Optimizer shows: system overview, tweaks, presets, services, startup items and drive health.
-          </p>
-          {status.error !== null && status.enabled && !status.running ? (
-            <p role="alert" className="notice error" style={WRAP}>
+          {startFailed && (
+            <Notice tone="error" role="alert">
               {status.error}
-            </p>
-          ) : (
-            <p style={WRAP}>{status.running ? `Running on 127.0.0.1:${status.port}` : "Off"}</p>
+            </Notice>
           )}
+          <Group>
+            <GroupRow
+              label={
+                <>
+                  <span id={connectId} className="mcp-row-title">
+                    Allow AI agents to connect (MCP server)
+                  </span>
+                  <span className="mcp-row-desc">
+                    Runs a Model Context Protocol server on this PC while Optimizer is open, at {status.endpoint}. Only programs on this PC that have the token below can connect.
+                    Connected agents can read what Optimizer shows: system overview, tweaks, presets, services, startup items and drive health.
+                  </span>
+                </>
+              }
+            >
+              <Switch checked={status.enabled} disabled={busy} onChange={(next) => change(() => commands.mcpSetEnabled(next))} aria-labelledby={connectId} />
+            </GroupRow>
+          </Group>
           {!status.persisted && (
-            <p className="muted-inline" style={WRAP}>
-              The settings database isn't available, so these switches reset when Optimizer closes.
-            </p>
+            <Notice tone="info">The settings database isn't available, so these switches reset when Optimizer closes.</Notice>
           )}
 
-          <h3>Token</h3>
-          <p style={WRAP}>
-            <code>{shown(status.token)}</code>
-          </p>
-          <div className="row-actions">
-            <button type="button" className="button small" onClick={() => setShowToken((v) => !v)}>
+          <h3 className="mcp-subhead">Token</h3>
+          <div className="mcp-token">
+            <code className="mcp-code">{shown(status.token)}</code>
+            <Button size="small" onClick={() => setShowToken((v) => !v)}>
               {showToken ? "Hide" : "Show"}
-            </button>{" "}
-            <button type="button" className="button small" onClick={() => copy("token", status.token)}>
+            </Button>
+            <Button size="small" onClick={() => copy("token", status.token)}>
               {copied === "token" ? "Copied" : "Copy"}
-            </button>{" "}
+            </Button>
             {!confirmRegenerate && (
-              <button type="button" className="button small" disabled={busy} onClick={() => setConfirmRegenerate(true)}>
+              <Button size="small" disabled={busy} onClick={() => setConfirmRegenerate(true)} data-mcp-regenerate>
                 Regenerate
-              </button>
+              </Button>
             )}
           </div>
           {confirmRegenerate && (
-            <p style={WRAP}>
-              Regenerate? Connected agents will need the new token.{" "}
-              <button
-                type="button"
-                className="button small"
-                disabled={busy}
-                onClick={() => {
-                  setConfirmRegenerate(false);
-                  change(() => commands.mcpRegenerateToken());
-                }}
-              >
-                Confirm
-              </button>{" "}
-              <button type="button" className="button small" onClick={() => setConfirmRegenerate(false)}>
-                Cancel
-              </button>
-            </p>
+            <Dialog
+              title="Regenerate?"
+              onCancel={() => setConfirmRegenerate(false)}
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmRegenerate(false);
+                      change(() => commands.mcpRegenerateToken());
+                    }}
+                  >
+                    Confirm
+                  </Button>
+                  <Button onClick={() => setConfirmRegenerate(false)}>Cancel</Button>
+                </>
+              }
+            >
+              Connected agents will need the new token.
+            </Dialog>
           )}
-          <p className="muted-inline" style={WRAP}>
+          <p className="muted-inline mcp-note">
             The token goes into your agent's own configuration file, where any program running as you can read it. Regenerate it if it may have leaked.
           </p>
 
@@ -200,40 +222,49 @@ export function McpPanel() {
             </>
           )}
 
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={status.writeEnabled}
-              disabled={busy || !status.enabled}
-              onChange={(e) => change(() => commands.mcpSetWriteEnabled(e.currentTarget.checked))}
-            />
-            Allow agents to make changes
-          </label>
-          <p className="muted-inline" style={WRAP}>
-            This lets any program running as you on this PC make administrator-level changes through Optimizer without a UAC prompt, as long as it has the token: apply and undo tweaks and
-            presets, start, stop and reconfigure services, and turn startup items on or off. The same rules as in the app apply. Turn it off when you don't need it.
-          </p>
+          <Group className="mcp-write-group">
+            <GroupRow
+              label={
+                <>
+                  <span id={writeId} className="mcp-row-title">
+                    Allow agents to make changes
+                  </span>
+                  <span className="mcp-row-desc">
+                    This lets any program running as you on this PC make administrator-level changes through Optimizer without a UAC prompt, as long as it has the token: apply and undo
+                    tweaks and presets, start, stop and reconfigure services, and turn startup items on or off. The same rules as in the app apply. Turn it off when you don't need it.
+                  </span>
+                </>
+              }
+            >
+              <Switch
+                checked={status.writeEnabled}
+                disabled={busy || !status.enabled}
+                onChange={(next) => change(() => commands.mcpSetWriteEnabled(next))}
+                aria-labelledby={writeId}
+              />
+            </GroupRow>
+          </Group>
 
-          <h3>Changes made through MCP</h3>
+          <h3 className="mcp-subhead">Changes made through MCP</h3>
           {activity.length === 0 ? (
             <p className="muted-inline">None yet.</p>
           ) : (
-            <ul className="plain-list">
+            <ul className="mcp-activity">
               {activity.map((a, i) => (
                 <li key={`${a.at}-${i}`}>
-                  {new Date(a.at * 1000).toLocaleString()} &middot; {a.tool} &middot; {a.target} &middot; {a.outcome}
+                  <span className="mcp-activity-time">{new Date(a.at * 1000).toLocaleString()}</span> &middot; {a.tool} &middot; {a.target} &middot; {a.outcome}
                   {a.message !== null && ` – ${a.message}`}
                 </li>
               ))}
             </ul>
           )}
           {error !== null && (
-            <p role="alert" className="notice error" style={WRAP}>
+            <Notice tone="error" role="alert">
               {error}
-            </p>
+            </Notice>
           )}
         </>
       )}
-    </div>
+    </Card>
   );
 }

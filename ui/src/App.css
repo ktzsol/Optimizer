@@ -2281,3 +2281,143 @@ td.sel {
     width: 120px;
   }
 }
+
+/* Settings + MCP panel */
+.settings {
+  min-width: 0;
+}
+
+.settings > .card + .card {
+  margin-top: var(--sp-6);
+}
+
+.settings-lead {
+  margin: 0 0 var(--sp-4);
+}
+
+.settings-legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.mcp-panel {
+  min-width: 0;
+}
+
+/* The switch stays at the right, level with the row title; the description wraps under the title. */
+.mcp-panel .group > .group-row {
+  align-items: flex-start;
+}
+
+.mcp-panel .group-value {
+  flex: none;
+}
+
+.mcp-row-title {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mcp-row-desc {
+  display: block;
+  margin-top: var(--sp-2);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.mcp-panel .notice {
+  margin: var(--sp-5) 0 0;
+}
+
+.mcp-panel .card-body > .notice:first-child {
+  margin: 0 0 var(--sp-5);
+}
+
+.mcp-subhead {
+  margin: var(--sp-7) 0 var(--sp-4);
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+
+.mcp-token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.mcp-token .mcp-code {
+  flex: 1 1 14rem;
+}
+
+.mcp-token + .dialog {
+  margin-top: var(--sp-5);
+}
+
+.mcp-note {
+  margin: var(--sp-4) 0 0;
+}
+
+.mcp-snippet {
+  min-width: 0;
+  margin-top: var(--sp-5);
+}
+
+.mcp-snippet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  min-width: 0;
+  margin: 0 0 var(--sp-3);
+}
+
+.mcp-snippet-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-write-group {
+  margin-top: var(--sp-7);
+}
+
+.mcp-code {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-s);
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mcp-activity {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mcp-activity li {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--separator);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mcp-activity li:last-child {
+  border-bottom: 0;
+}
+
+.mcp-activity-time {
+  color: var(--muted);
+}

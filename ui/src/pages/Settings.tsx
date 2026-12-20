@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import { AlertDialog } from "../components/AlertDialog";
 import { McpPanel } from "../components/McpPanel";
+import { Button, Card, Dialog, KeyValue, Notice, PageHeader } from "../components/ui";
 import { commands, type AppSettings, type LegalDoc } from "../bindings";
 import { describeError } from "../lib/errors";
 
@@ -37,27 +37,26 @@ export default function Settings({ settings, version, elevated, loadError, onRet
   }
 
   return (
-    <section>
-      <h1>Settings</h1>
+    <section className="page settings">
+      <PageHeader title="Settings" />
 
-      <div className="panel spaced">
-        <h2>Network</h2>
+      <Card title="Network">
         {settings === null ? (
           loadError === null ? (
             <p className="muted-inline">Loading&hellip;</p>
           ) : (
             <>
-              <p role="alert" className="notice error">
+              <Notice tone="error" role="alert">
                 {loadError}
-              </p>
-              <button type="button" className="button small" onClick={onRetry}>
+              </Notice>
+              <Button size="small" onClick={onRetry}>
                 Retry
-              </button>
+              </Button>
             </>
           )
         ) : (
           <>
-            <p className="muted-inline">This app only contacts:</p>
+            <p className="muted-inline settings-lead">This app only contacts:</p>
             <ul className="plain-list">
               {settings.allowedHosts.map((h) => (
                 <li key={h}>{h}</li>
@@ -65,40 +64,35 @@ export default function Settings({ settings, version, elevated, loadError, onRet
             </ul>
           </>
         )}
-      </div>
+      </Card>
 
-      <div className="panel spaced">
-        <h2>About</h2>
-        <dl>
-          <dt>Version</dt>
-          <dd>{version ?? "-"}</dd>
-          <dt>Running as</dt>
-          <dd>{elevated === null ? "-" : elevated ? "Administrator" : "Standard user"}</dd>
-          <dt>Legal</dt>
-          <dd>
-            {LEGAL_DOCS.map((d) => (
-              <button key={d.doc} type="button" className="button small" onClick={() => openLegal(d.doc, d.title)}>
-                {d.title}
-              </button>
-            ))}
-          </dd>
-        </dl>
+      <Card title="About">
+        <KeyValue
+          rows={[
+            { label: "Version", value: version ?? "-" },
+            { label: "Running as", value: elevated === null ? "-" : elevated ? "Administrator" : "Standard user" },
+            {
+              label: "Legal",
+              value: (
+                <div className="settings-legal">
+                  {LEGAL_DOCS.map((d) => (
+                    <Button key={d.doc} size="small" onClick={() => openLegal(d.doc, d.title)}>
+                      {d.title}
+                    </Button>
+                  ))}
+                </div>
+              ),
+            },
+          ]}
+        />
         {legal && (
-          <AlertDialog labelledBy="legal-title" onCancel={() => setLegal(null)} className="notice confirm">
-            <p id="legal-title">
-              <strong>{legal.title}</strong>
-            </p>
+          <Dialog title={legal.title} onCancel={() => setLegal(null)} actions={<Button onClick={() => setLegal(null)}>Close</Button>}>
             {legal.text === null && legal.error === null && <p>Loading&hellip;</p>}
             {legal.error !== null && <p role="alert">{legal.error}</p>}
             {legal.text !== null && <pre className="legal-text">{legal.text}</pre>}
-            <div className="actions">
-              <button type="button" className="button" onClick={() => setLegal(null)}>
-                Close
-              </button>
-            </div>
-          </AlertDialog>
+          </Dialog>
         )}
-      </div>
+      </Card>
       <McpPanel />
     </section>
   );
