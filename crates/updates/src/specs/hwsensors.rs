@@ -18,13 +18,18 @@
 //! `ioctl_read_smu_register`, `ioctl_clock_freq`, a port selection other than -1, any SMBus write or QUICK transfer.
 //! Per-core MSR reads pin the worker thread to the core (processor group 0 only); with more than one processor group
 //! every per-core MSR read is skipped and the elevated per-core fields stay empty.
+//!
+//! `cpu_live` / `memory_live` are the repeatable, polling-friendly entry points: they send the same requests to the
+//! same worker (no extra driver call), keep the topology masks and the DDR5 verdict cached, and the worker answers a CPU
+//! request that arrives less than 500 ms after its last hardware sample from that sample.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use core_types::{
-    CcdTemp, CoreReading, CpuDetails, IntelPowerLimits, MemoryDetails, ModuleTemp, SensorAccess, SmuReadings,
+    CcdTemp, CoreReading, CpuDetails, CpuLive, IntelPowerLimits, MemoryDetails, MemoryLive, ModuleTemp, SensorAccess, SmuLive,
+    SmuReadings,
 };
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER,
@@ -51,6 +56,10 @@ const SAMPLE_FRESH: Duration = Duration::from_secs(10);
 const BASELINE_WAIT: Duration = Duration::from_millis(200);
 /// Shortest interval over which a power or clock delta is trusted.
 const MIN_DELTA_S: f64 = 0.05;
+/// A CPU request this soon after the worker's last hardware sample is answered from that sample.
+const RATE_GUARD: Duration = Duration::from_millis(500);
+/// A module that failed to load, or a power-management table that failed to resolve, is tried again after this long.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 const MSR_AMD_PWR_UNIT: u32 = 0xC001_0299;
 const MSR_AMD_CORE_ENERGY: u32 = 0xC001_029A;
@@ -101,6 +110,145 @@ fn vendor_of(vendor: Option<&str>, family: Option<u32>) -> Option<Vendor> {
         (Some("Intel"), Some(6)) => Some(Vendor::Intel),
         _ => None,
     }
+}
+
+/// Pure. Whether a sample taken at `at` is still younger than `max` at `now`.
+fn fresh(at: Instant, now: Instant, max: Duration) -> bool {
+    now.saturating_duration_since(at) < max
+}
+
+/// Pure. Whether a failure recorded at `since` is old enough to try again.
+fn retry_due(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) >= RETRY_AFTER
+}
+
+/// Pure. Whether any SMBIOS memory device reports DDR5.
+fn has_ddr5<'a>(types: impl IntoIterator<Item = Option<&'a str>>) -> bool {
+    types.into_iter().any(|t| t == Some("DDR5"))
+}
+
+/// Pure. The runtime-varying part of a CPU reading.
+fn cpu_live_from(details: CpuDetails) -> CpuLive {
+    let CpuDetails { microcode_revision: _, sensor_status, cores, ccd_temps, pm_table_version: _, smu, intel_limits: _ } = details;
+    CpuLive { sensor_status, cores, ccd_temps, smu: smu.map(smu_live_from) }
+}
+
+/// Pure. Drops the limits and the clocks (they are fixed by configuration), keeps the current values and the rails.
+fn smu_live_from(smu: SmuReadings) -> SmuLive {
+    let SmuReadings {
+        ppt_limit_w: _,
+        ppt_w,
+        tdc_limit_a: _,
+        tdc_a,
+        edc_limit_a: _,
+        edc_a,
+        thm_limit_c: _,
+        thm_c,
+        soc_power_w,
+        vdd_vid_v,
+        vddcr_vdd_v,
+        vddcr_soc_v,
+        vdd_misc_v,
+        cldo_vddp_v,
+        vddg_iod_v,
+        vddg_ccd_v,
+        fclk_mhz: _,
+        uclk_mhz: _,
+        mclk_mhz: _,
+        iod_hotspot_c,
+        ccd_l3_temps_c,
+    } = smu;
+    SmuLive {
+        ppt_w,
+        tdc_a,
+        edc_a,
+        thm_c,
+        soc_power_w,
+        vdd_vid_v,
+        vddcr_vdd_v,
+        vddcr_soc_v,
+        vdd_misc_v,
+        cldo_vddp_v,
+        vddg_iod_v,
+        vddg_ccd_v,
+        iod_hotspot_c,
+        ccd_l3_temps_c,
+    }
+}
+
+/// Pure. The runtime-varying part of a memory reading.
+fn memory_live_from(details: MemoryDetails) -> MemoryLive {
+    let MemoryDetails { slots: _, sensor_status, module_temps } = details;
+    MemoryLive { sensor_status, module_temps }
+}
+
+/// The hardware-read part of one core's reading (what the worker replays inside the rate-guard window).
+#[derive(Clone)]
+struct CoreSensors {
+    logical_cpus: Vec<u32>,
+    clock_mhz: Option<u32>,
+    effective_clock_mhz: Option<u32>,
+    temp_c: Option<f32>,
+    power_w: Option<f32>,
+    voltage_v: Option<f32>,
+}
+
+/// Everything a CPU request gets from the driver and the performance counters, nothing from the request itself
+/// (microcode, `logical_cpus` and `active_pct` always come from the request).
+#[derive(Clone)]
+struct CpuSensors {
+    status: SensorAccess,
+    cores: Vec<CoreSensors>,
+    ccd_temps: Vec<CcdTemp>,
+    pm_table_version: Option<u32>,
+    smu: Option<SmuReadings>,
+    intel_limits: Option<IntelPowerLimits>,
+}
+
+/// Pure. Splits the hardware-read fields off a finished CPU reading.
+fn sensors_of(d: &CpuDetails) -> CpuSensors {
+    CpuSensors {
+        status: d.sensor_status,
+        cores: d
+            .cores
+            .iter()
+            .map(|c| CoreSensors {
+                logical_cpus: c.logical_cpus.clone(),
+                clock_mhz: c.clock_mhz,
+                effective_clock_mhz: c.effective_clock_mhz,
+                temp_c: c.temp_c,
+                power_w: c.power_w,
+                voltage_v: c.voltage_v,
+            })
+            .collect(),
+        ccd_temps: d.ccd_temps.clone(),
+        pm_table_version: d.pm_table_version,
+        smu: d.smu.clone(),
+        intel_limits: d.intel_limits.clone(),
+    }
+}
+
+/// Pure. Whether `s` was taken over the same cores as the request `base`.
+fn layout_matches(base: &CpuDetails, s: &CpuSensors) -> bool {
+    base.cores.len() == s.cores.len() && base.cores.iter().zip(&s.cores).all(|(a, b)| a.logical_cpus == b.logical_cpus)
+}
+
+/// Pure. `base` (the request's own microcode, `logical_cpus` and `active_pct`) with the hardware-read fields of `s`.
+/// The caller checked `layout_matches`.
+fn merge_sensors(mut base: CpuDetails, s: &CpuSensors) -> CpuDetails {
+    base.sensor_status = s.status;
+    for (core, c) in base.cores.iter_mut().zip(&s.cores) {
+        core.clock_mhz = c.clock_mhz;
+        core.effective_clock_mhz = c.effective_clock_mhz;
+        core.temp_c = c.temp_c;
+        core.power_w = c.power_w;
+        core.voltage_v = c.voltage_v;
+    }
+    base.ccd_temps.clone_from(&s.ccd_temps);
+    base.pm_table_version = s.pm_table_version;
+    base.smu.clone_from(&s.smu);
+    base.intel_limits.clone_from(&s.intel_limits);
+    base
 }
 
 /// Pure. Joules per energy-counter step from the energy-status-unit bits of the AMD power-unit MSR.
@@ -605,14 +753,18 @@ enum LockKind {
 enum Slot {
     Empty,
     Ready(PawnIo),
-    /// The module refused or failed to load; not retried until the worker restarts.
-    Dead(SensorAccess),
+    /// The module refused or failed to load. A refusal (`Unsupported`) stays until the worker restarts; a failure is
+    /// tried again after `RETRY_AFTER` (the worker never idles out while a view polls it).
+    Dead(SensorAccess, Instant),
 }
 
 impl Slot {
     /// The handle with `module` loaded. Open errors are not cached (the driver may be installed or the process
     /// elevated later); load errors are.
     fn ensure(&mut self, module: &[u8], lock: LockKind) -> Result<&PawnIo, SensorAccess> {
+        if self.retry_pending(Instant::now()) {
+            *self = Slot::Empty;
+        }
         if matches!(self, Slot::Empty) {
             let io = match PawnIo::open() {
                 Ok(io) => io,
@@ -630,16 +782,21 @@ impl Slot {
                 Err(e) => {
                     // 50 = STATUS_NOT_SUPPORTED: the module refused this CPU / chipset.
                     let status = if e.code == Some(50) { SensorAccess::Unsupported } else { SensorAccess::Failed };
-                    *self = Slot::Dead(status);
+                    *self = Slot::Dead(status, Instant::now());
                     return Err(status);
                 }
             }
         }
         match self {
             Slot::Ready(io) => Ok(io),
-            Slot::Dead(s) => Err(*s),
+            Slot::Dead(s, _) => Err(*s),
             Slot::Empty => Err(SensorAccess::Failed),
         }
+    }
+
+    /// Pure. A slot that holds a load failure (not a refusal) older than `RETRY_AFTER`.
+    fn retry_pending(&self, now: Instant) -> bool {
+        matches!(self, Slot::Dead(SensorAccess::Failed, since) if retry_due(*since, now))
     }
 }
 
@@ -647,18 +804,30 @@ impl Slot {
 #[derive(Clone, Copy)]
 enum PmResolve {
     Unknown,
-    Failed,
+    /// Not resolved; tried again after `RETRY_AFTER`.
+    Failed(Instant),
     Ready { version: u32 },
+}
+
+impl PmResolve {
+    /// Pure. Not resolved yet, or failed long enough ago to try again.
+    fn needs_resolve(&self, now: Instant) -> bool {
+        match self {
+            PmResolve::Unknown => true,
+            PmResolve::Failed(since) => retry_due(*since, now),
+            PmResolve::Ready { .. } => false,
+        }
+    }
 }
 
 /// `ioctl_get_code_name` + `ioctl_resolve_pm_table`; the caller holds the PCI lock.
 fn resolve_pm(io: &PawnIo) -> PmResolve {
     if io.execute("ioctl_get_code_name", &[], 1).is_err() {
-        return PmResolve::Failed;
+        return PmResolve::Failed(Instant::now());
     }
     match io.execute("ioctl_resolve_pm_table", &[], 2) {
         Ok(v) => PmResolve::Ready { version: v[0] as u32 },
-        Err(_) => PmResolve::Failed,
+        Err(_) => PmResolve::Failed(Instant::now()),
     }
 }
 
@@ -826,6 +995,7 @@ fn read_core_ids(masks: &[u64]) -> Vec<Option<u32>> {
 // ------------------------------------------------------------------------------------------------------------------
 
 /// What a CPU request needs from the topology (all processor group 0).
+#[derive(Clone)]
 struct CpuCtx {
     /// More than one processor group: no per-core MSR reads.
     multi_group: bool,
@@ -922,6 +1092,8 @@ struct Worker {
     pm: PmResolve,
     prev: PrevSamples,
     slots: SlotCache,
+    /// The hardware part of the last CPU reading and when it was taken (rate guard).
+    last_cpu: Option<(Instant, CpuSensors)>,
 }
 
 impl Worker {
@@ -936,6 +1108,7 @@ impl Worker {
             pm: PmResolve::Unknown,
             prev: PrevSamples::default(),
             slots: None,
+            last_cpu: None,
         }
     }
 
@@ -955,7 +1128,22 @@ impl Worker {
         pdh.as_ref().and_then(PdhClocks::sample).unwrap_or_default()
     }
 
-    fn cpu(&mut self, mut out: CpuDetails, ctx: &CpuCtx) -> CpuDetails {
+    /// A request within `RATE_GUARD` of the last hardware sample is answered from it (merged onto the request's own
+    /// base); anything else takes a new sample. The timestamp is only set by a real sample, never by a replay.
+    fn cpu(&mut self, base: CpuDetails, ctx: &CpuCtx) -> CpuDetails {
+        if let Some((at, sensors)) = &self.last_cpu
+            && fresh(*at, Instant::now(), RATE_GUARD)
+            && layout_matches(&base, sensors)
+        {
+            return merge_sensors(base, sensors);
+        }
+        let out = self.cpu_sample(base, ctx);
+        // A reading that lost a lock race is not worth replaying.
+        self.last_cpu = (out.sensor_status != SensorAccess::Busy).then(|| (Instant::now(), sensors_of(&out)));
+        out
+    }
+
+    fn cpu_sample(&mut self, mut out: CpuDetails, ctx: &CpuCtx) -> CpuDetails {
         let mhz = self.pdh_mhz();
         for core in &mut out.cores {
             let best = core.logical_cpus.iter().filter_map(|c| mhz.get(*c as usize).copied().flatten()).fold(None, |a: Option<f64>, v| {
@@ -1012,7 +1200,7 @@ impl Worker {
         // A module that cannot load (or a table that cannot be read) only empties the PM fields.
         match self.smu.ensure(pawnio::RYZEN_SMU, LockKind::Pci) {
             Ok(smu_io) => {
-                if matches!(self.pm, PmResolve::Unknown) {
+                if self.pm.needs_resolve(Instant::now()) {
                     match pawnio::lock_pci(200) {
                         Some(_pci) => self.pm = resolve_pm(smu_io),
                         None => busy = true,
@@ -1143,23 +1331,50 @@ fn piix4_current_port(io: &PawnIo) -> Result<i64, u32> {
 // Public entry points
 // ------------------------------------------------------------------------------------------------------------------
 
-/// The unelevated part of a CPU reading plus what the worker needs.
-fn cheap_cpu(thread_usage: &[f32]) -> (CpuDetails, CpuCtx) {
-    let topo = topology::cpu_topology().ok();
-    let (core_masks, l3_masks, multi_group) = match &topo {
-        Some(t) => (t.cores.iter().map(|c| c.mask).collect(), t.l3_groups.iter().map(|g| g.mask).collect(), t.group_count > 1),
-        None => (Vec::new(), Vec::new(), false),
-    };
-    let details = CpuDetails {
-        microcode_revision: microcode_registry(),
+/// Topology masks of the last successful topology read. A failure is never stored.
+static CPU_CTX: Mutex<Option<CpuCtx>> = Mutex::new(None);
+
+/// Reads the topology; `None` when it cannot be read.
+fn read_ctx() -> Option<CpuCtx> {
+    let t = topology::cpu_topology().ok()?;
+    Some(CpuCtx {
+        multi_group: t.group_count > 1,
+        core_masks: t.cores.iter().map(|c| c.mask).collect(),
+        l3_masks: t.l3_groups.iter().map(|g| g.mask).collect(),
+    })
+}
+
+fn empty_ctx() -> CpuCtx {
+    CpuCtx { multi_group: false, core_masks: Vec::new(), l3_masks: Vec::new() }
+}
+
+fn store_ctx(ctx: &CpuCtx) {
+    *CPU_CTX.lock().unwrap_or_else(PoisonError::into_inner) = Some(ctx.clone());
+}
+
+/// The cached topology masks; reads the topology (and caches it) only while none is cached.
+fn cached_ctx() -> CpuCtx {
+    let cached = CPU_CTX.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    cached.unwrap_or_else(|| read_ctx().inspect(store_ctx).unwrap_or_else(empty_ctx))
+}
+
+/// A CPU reading with only the request's own fields (usage per core) filled.
+fn cpu_base(microcode_revision: Option<u32>, ctx: &CpuCtx, thread_usage: &[f32]) -> CpuDetails {
+    CpuDetails {
+        microcode_revision,
         sensor_status: SensorAccess::NotElevated,
-        cores: build_cores(&core_masks, thread_usage),
+        cores: build_cores(&ctx.core_masks, thread_usage),
         ccd_temps: Vec::new(),
         pm_table_version: None,
         smu: None,
         intel_limits: None,
-    };
-    (details, CpuCtx { multi_group, core_masks, l3_masks })
+    }
+}
+
+/// The unelevated part of a CPU reading plus what the worker needs.
+fn cheap_cpu(thread_usage: &[f32]) -> (CpuDetails, CpuCtx) {
+    let ctx = read_ctx().inspect(store_ctx).unwrap_or_else(empty_ctx);
+    (cpu_base(microcode_registry(), &ctx, thread_usage), ctx)
 }
 
 /// Sends a request and waits for the reply; `Err(true)` = timed out, `Err(false)` = the worker is gone.
@@ -1175,6 +1390,11 @@ fn call<R>(make: impl FnOnce(mpsc::Sender<R>) -> Request) -> Result<R, bool> {
 /// Unelevated fields are always filled; the elevated ones when PawnIO is installed and the process is elevated.
 pub(crate) fn cpu_details(thread_usage: &[f32]) -> CpuDetails {
     let (base, ctx) = cheap_cpu(thread_usage);
+    run_cpu(base, ctx)
+}
+
+/// Sends the request; a timeout or a dead worker gives the request's own fields with `Busy` / `Failed`.
+fn run_cpu(base: CpuDetails, ctx: CpuCtx) -> CpuDetails {
     let mut fallback = base.clone();
     match call(|reply| Request::Cpu { base: Box::new(base), ctx, reply }) {
         Ok(d) => d,
@@ -1185,23 +1405,73 @@ pub(crate) fn cpu_details(thread_usage: &[f32]) -> CpuDetails {
     }
 }
 
+/// Blocking; never panics. The runtime-varying CPU readings (per-core clock, activity, temperature, power and voltage,
+/// per-CCD temperatures, AMD SMU current values and rails) for a view that polls. Same worker and same sensor path as
+/// `cpu_details`, without re-reading the topology or the microcode. Poll no faster than every 1000 ms.
+pub(crate) fn cpu_live(thread_usage: &[f32]) -> CpuLive {
+    let ctx = cached_ctx();
+    let base = cpu_base(None, &ctx, thread_usage);
+    cpu_live_from(run_cpu(base, ctx))
+}
+
 /// Blocking; never panics. Every SMBIOS memory slot plus, for DDR5, the module temperatures.
 pub(crate) fn memory_details() -> MemoryDetails {
     let raw = smbios::read_raw().unwrap_or_default();
     let slots = smbios::slots(&raw);
-    let ddr5 = smbios::parse(&raw).modules.iter().any(|m| m.memory_type.as_deref() == Some("DDR5"));
+    let ddr5 = has_ddr5(smbios::parse(&raw).modules.iter().map(|m| m.memory_type.as_deref()));
     let base = MemoryDetails { slots, sensor_status: SensorAccess::Unsupported, module_temps: Vec::new() };
-    let mut fallback = base.clone();
     if !ddr5 {
         return base;
     }
-    match call(|reply| Request::Memory { base, ddr5, reply }) {
+    run_memory(base)
+}
+
+/// Sends the DDR5 request; a timeout or a dead worker gives the request's own fields with `Busy` / `Failed`.
+fn run_memory(base: MemoryDetails) -> MemoryDetails {
+    let mut fallback = base.clone();
+    match call(|reply| Request::Memory { base, ddr5: true, reply }) {
         Ok(d) => d,
         Err(timed_out) => {
             fallback.sensor_status = if timed_out { SensorAccess::Busy } else { SensorAccess::Failed };
             fallback
         }
     }
+}
+
+/// Whether SMBIOS reports DDR5. Cached once the SMBIOS read has succeeded; a failed read is not cached (and not
+/// "not DDR5": the caller sees `None`).
+static DDR5: Mutex<Option<bool>> = Mutex::new(None);
+
+fn ddr5_cached() -> Option<bool> {
+    if let Some(v) = *DDR5.lock().unwrap_or_else(PoisonError::into_inner) {
+        return Some(v);
+    }
+    let raw = smbios::read_raw().ok()?;
+    let v = has_ddr5(smbios::parse(&raw).modules.iter().map(|m| m.memory_type.as_deref()));
+    *DDR5.lock().unwrap_or_else(PoisonError::into_inner) = Some(v);
+    Some(v)
+}
+
+/// Pure. The answer that needs no worker for a DDR5 verdict: `Unsupported` without DDR5, `Failed` while SMBIOS cannot be
+/// read (no verdict yet, so not "never available"). `None` = DDR5, ask the worker.
+fn memory_gate(ddr5: Option<bool>) -> Option<SensorAccess> {
+    match ddr5 {
+        Some(false) => Some(SensorAccess::Unsupported),
+        None => Some(SensorAccess::Failed),
+        Some(true) => None,
+    }
+}
+
+/// Blocking; never panics. The DDR5 module temperatures for a view that polls. Without DDR5 the answer is `Unsupported`,
+/// while SMBIOS cannot be read it is `Failed` (retried on the next call); neither involves the worker. Otherwise the
+/// same worker request as `memory_details`: every SMBus safety check still runs on every sample. Poll no faster than
+/// every 2000 ms.
+pub(crate) fn memory_live() -> MemoryLive {
+    if let Some(sensor_status) = memory_gate(ddr5_cached()) {
+        return MemoryLive { sensor_status, module_temps: Vec::new() };
+    }
+    let base = MemoryDetails { slots: Vec::new(), sensor_status: SensorAccess::Unsupported, module_temps: Vec::new() };
+    memory_live_from(run_memory(base))
 }
 
 #[cfg(test)]
@@ -1500,6 +1770,407 @@ mod tests {
         assert_eq!(pdh_cpu_mhz(4000.0, 125.0), Some(5000.0));
         assert_eq!(pdh_cpu_mhz(4000.0, 0.0), None);
         assert_eq!(pdh_cpu_mhz(f64::NAN, 100.0), None);
+    }
+
+    fn smu_all(v: f32) -> SmuReadings {
+        SmuReadings {
+            ppt_limit_w: Some(v + 100.0),
+            ppt_w: Some(v + 1.0),
+            tdc_limit_a: Some(v + 101.0),
+            tdc_a: Some(v + 2.0),
+            edc_limit_a: Some(v + 102.0),
+            edc_a: Some(v + 3.0),
+            thm_limit_c: Some(v + 103.0),
+            thm_c: Some(v + 4.0),
+            soc_power_w: Some(v + 5.0),
+            vdd_vid_v: Some(v + 6.0),
+            vddcr_vdd_v: Some(v + 7.0),
+            vddcr_soc_v: Some(v + 8.0),
+            vdd_misc_v: Some(v + 9.0),
+            cldo_vddp_v: Some(v + 10.0),
+            vddg_iod_v: Some(v + 11.0),
+            vddg_ccd_v: Some(v + 12.0),
+            fclk_mhz: Some(v + 200.0),
+            uclk_mhz: Some(v + 201.0),
+            mclk_mhz: Some(v + 202.0),
+            iod_hotspot_c: Some(v + 13.0),
+            ccd_l3_temps_c: vec![v + 14.0, v + 15.0],
+        }
+    }
+
+    fn details_with(smu: Option<SmuReadings>) -> CpuDetails {
+        let mut d = cpu_base(Some(0x0B40_4023), &CpuCtx { multi_group: false, core_masks: vec![0b11, 0b1100], l3_masks: vec![0xF] }, &[10.0, 30.0, 50.0, 70.0]);
+        d.sensor_status = SensorAccess::Ok;
+        d.pm_table_version = Some(0x0062_0205);
+        d.ccd_temps = vec![CcdTemp { ccd: 0, temp_c: 41.0 }];
+        d.smu = smu;
+        d.intel_limits = Some(IntelPowerLimits {
+            pl1_w: Some(125.0),
+            pl2_w: None,
+            pl1_enabled: true,
+            pl2_enabled: false,
+            pl1_window_s: None,
+            pl2_window_s: None,
+            locked: false,
+        });
+        d.cores[0].clock_mhz = Some(4500);
+        d.cores[0].effective_clock_mhz = Some(4400);
+        d.cores[0].temp_c = Some(55.0);
+        d.cores[0].power_w = Some(3.5);
+        d.cores[0].voltage_v = Some(1.1);
+        d
+    }
+
+    #[test]
+    fn live_cpu_projection_keeps_the_varying_fields_only() {
+        let live = cpu_live_from(details_with(Some(smu_all(0.0))));
+        assert_eq!(live.sensor_status, SensorAccess::Ok);
+        assert_eq!(live.cores.len(), 2);
+        assert_eq!((live.cores[0].clock_mhz, live.cores[0].temp_c, live.cores[0].power_w), (Some(4500), Some(55.0), Some(3.5)));
+        assert_eq!(live.cores[0].active_pct, Some(20.0));
+        assert_eq!(live.ccd_temps, vec![CcdTemp { ccd: 0, temp_c: 41.0 }]);
+        let s = live.smu.unwrap();
+        assert_eq!((s.ppt_w, s.tdc_a, s.edc_a, s.thm_c), (Some(1.0), Some(2.0), Some(3.0), Some(4.0)));
+        assert_eq!((s.soc_power_w, s.vdd_vid_v, s.vddcr_vdd_v, s.vddcr_soc_v), (Some(5.0), Some(6.0), Some(7.0), Some(8.0)));
+        assert_eq!((s.vdd_misc_v, s.cldo_vddp_v, s.vddg_iod_v, s.vddg_ccd_v), (Some(9.0), Some(10.0), Some(11.0), Some(12.0)));
+        assert_eq!(s.iod_hotspot_c, Some(13.0));
+        assert_eq!(s.ccd_l3_temps_c, vec![14.0, 15.0]);
+        // No SMU (Intel, or an undecoded table): none in the projection either.
+        assert_eq!(cpu_live_from(details_with(None)).smu, None);
+    }
+
+    #[test]
+    fn live_cpu_projection_preserves_missing_values() {
+        let none = SmuReadings {
+            ppt_limit_w: None,
+            ppt_w: None,
+            tdc_limit_a: None,
+            tdc_a: None,
+            edc_limit_a: None,
+            edc_a: None,
+            thm_limit_c: None,
+            thm_c: None,
+            soc_power_w: None,
+            vdd_vid_v: None,
+            vddcr_vdd_v: None,
+            vddcr_soc_v: None,
+            vdd_misc_v: None,
+            cldo_vddp_v: None,
+            vddg_iod_v: None,
+            vddg_ccd_v: None,
+            fclk_mhz: Some(2000.0),
+            uclk_mhz: None,
+            mclk_mhz: None,
+            iod_hotspot_c: None,
+            ccd_l3_temps_c: Vec::new(),
+        };
+        let s = cpu_live_from(details_with(Some(none))).smu.unwrap();
+        assert_eq!(
+            s,
+            SmuLive {
+                ppt_w: None,
+                tdc_a: None,
+                edc_a: None,
+                thm_c: None,
+                soc_power_w: None,
+                vdd_vid_v: None,
+                vddcr_vdd_v: None,
+                vddcr_soc_v: None,
+                vdd_misc_v: None,
+                cldo_vddp_v: None,
+                vddg_iod_v: None,
+                vddg_ccd_v: None,
+                iod_hotspot_c: None,
+                ccd_l3_temps_c: Vec::new(),
+            }
+        );
+        let mut d = details_with(None);
+        d.sensor_status = SensorAccess::NotElevated;
+        let live = cpu_live_from(d);
+        assert_eq!(live.sensor_status, SensorAccess::NotElevated);
+        assert_eq!(live.cores.len(), 2);
+    }
+
+    #[test]
+    fn live_memory_projection_drops_the_slots() {
+        let d = MemoryDetails {
+            slots: vec![core_types::MemorySlot {
+                locator: Some("DIMM_A1".into()),
+                bank_locator: None,
+                populated: true,
+                size_bytes: Some(1 << 34),
+                total_width_bits: None,
+                data_width_bits: None,
+            }],
+            sensor_status: SensorAccess::Ok,
+            module_temps: vec![ModuleTemp { smbus_address: 0x50, temp_c: 38.5 }],
+        };
+        assert_eq!(memory_live_from(d), MemoryLive { sensor_status: SensorAccess::Ok, module_temps: vec![ModuleTemp { smbus_address: 0x50, temp_c: 38.5 }] });
+    }
+
+    #[test]
+    fn ddr5_gate() {
+        assert!(has_ddr5([Some("DDR4"), Some("DDR5")]));
+        assert!(has_ddr5([None, Some("DDR5")]));
+        assert!(!has_ddr5([Some("DDR4"), None]));
+        assert!(!has_ddr5([]));
+    }
+
+    #[test]
+    fn memory_gate_cases() {
+        assert_eq!(memory_gate(Some(false)), Some(SensorAccess::Unsupported));
+        assert_eq!(memory_gate(None), Some(SensorAccess::Failed));
+        assert_eq!(memory_gate(Some(true)), None);
+    }
+
+    #[test]
+    fn rate_guard_window() {
+        let t0 = Instant::now();
+        let max = Duration::from_millis(500);
+        assert!(fresh(t0, t0, max));
+        assert!(fresh(t0, t0 + Duration::from_millis(499), max));
+        assert!(!fresh(t0, t0 + Duration::from_millis(500), max));
+        assert!(!fresh(t0, t0 + Duration::from_secs(5), max));
+        // A sample "from the future" (clock skew between threads) counts as fresh, never panics.
+        assert!(fresh(t0 + Duration::from_secs(1), t0, max));
+    }
+
+    #[test]
+    fn replayed_sensors_keep_the_requests_own_fields() {
+        // The sample was taken for `cpu_live` (no microcode, activity 10/30/50/70).
+        let mut sampled = details_with(Some(smu_all(0.0)));
+        sampled.microcode_revision = None;
+        let sensors = sensors_of(&sampled);
+        // The next request (`cpu_details` within the window) has its own microcode and newer activity.
+        let mut request = details_with(None);
+        request.sensor_status = SensorAccess::NotElevated;
+        request.cores = build_cores(&[0b11, 0b1100], &[80.0, 90.0, 20.0, 40.0]);
+        request.microcode_revision = Some(0x0B40_4040);
+        assert!(layout_matches(&request, &sensors));
+        let merged = merge_sensors(request, &sensors);
+        assert_eq!(merged.microcode_revision, Some(0x0B40_4040));
+        assert_eq!(merged.cores[0].active_pct, Some(85.0));
+        assert_eq!(merged.cores[0].logical_cpus, vec![0, 1]);
+        assert_eq!((merged.cores[0].clock_mhz, merged.cores[0].effective_clock_mhz), (Some(4500), Some(4400)));
+        assert_eq!((merged.cores[0].temp_c, merged.cores[0].power_w, merged.cores[0].voltage_v), (Some(55.0), Some(3.5), Some(1.1)));
+        assert_eq!(merged.sensor_status, SensorAccess::Ok);
+        assert_eq!(merged.pm_table_version, Some(0x0062_0205));
+        assert_eq!(merged.smu, sampled.smu);
+        assert_eq!(merged.ccd_temps, sampled.ccd_temps);
+        assert_eq!(merged.intel_limits, sampled.intel_limits);
+        // A different core layout is never replayed.
+        let other = cpu_base(None, &CpuCtx { multi_group: false, core_masks: vec![0b1], l3_masks: vec![] }, &[]);
+        assert!(!layout_matches(&other, &sensors));
+        let mut moved = details_with(None);
+        moved.cores = build_cores(&[0b11, 0b110000], &[]);
+        assert!(!layout_matches(&moved, &sensors));
+    }
+
+    #[test]
+    fn failures_are_retried_after_a_minute_but_refusals_are_not() {
+        let t0 = Instant::now();
+        assert!(!retry_due(t0, t0));
+        assert!(!retry_due(t0, t0 + Duration::from_secs(59)));
+        assert!(retry_due(t0, t0 + Duration::from_secs(60)));
+        let later = t0 + Duration::from_secs(61);
+        assert!(Slot::Dead(SensorAccess::Failed, t0).retry_pending(later));
+        assert!(!Slot::Dead(SensorAccess::Failed, t0).retry_pending(t0 + Duration::from_secs(10)));
+        assert!(!Slot::Dead(SensorAccess::Unsupported, t0).retry_pending(later));
+        assert!(!Slot::Dead(SensorAccess::Busy, t0).retry_pending(later));
+        assert!(!Slot::Empty.retry_pending(later));
+        assert!(PmResolve::Unknown.needs_resolve(t0));
+        assert!(!PmResolve::Failed(t0).needs_resolve(t0 + Duration::from_secs(5)));
+        assert!(PmResolve::Failed(t0).needs_resolve(later));
+        assert!(!PmResolve::Ready { version: 1 }.needs_resolve(later));
+    }
+
+    /// Prints min / avg / max milliseconds.
+    fn report(name: &str, ms: &[u128]) {
+        let min = ms.iter().min().copied().unwrap_or(0);
+        let max = ms.iter().max().copied().unwrap_or(0);
+        let avg = ms.iter().sum::<u128>() as f64 / ms.len().max(1) as f64;
+        println!("{name}: n={} min={min} ms avg={avg:.1} ms max={max} ms  samples={ms:?}", ms.len());
+    }
+
+    /// Every `SmuReadings` field by name (exhaustive destructuring: a new field fails to compile here).
+    fn smu_fields(s: &SmuReadings) -> Vec<(String, Option<f32>)> {
+        let SmuReadings {
+            ppt_limit_w,
+            ppt_w,
+            tdc_limit_a,
+            tdc_a,
+            edc_limit_a,
+            edc_a,
+            thm_limit_c,
+            thm_c,
+            soc_power_w,
+            vdd_vid_v,
+            vddcr_vdd_v,
+            vddcr_soc_v,
+            vdd_misc_v,
+            cldo_vddp_v,
+            vddg_iod_v,
+            vddg_ccd_v,
+            fclk_mhz,
+            uclk_mhz,
+            mclk_mhz,
+            iod_hotspot_c,
+            ccd_l3_temps_c,
+        } = s;
+        let mut v: Vec<(String, Option<f32>)> = [
+            ("ppt_limit_w", ppt_limit_w),
+            ("ppt_w", ppt_w),
+            ("tdc_limit_a", tdc_limit_a),
+            ("tdc_a", tdc_a),
+            ("edc_limit_a", edc_limit_a),
+            ("edc_a", edc_a),
+            ("thm_limit_c", thm_limit_c),
+            ("thm_c", thm_c),
+            ("soc_power_w", soc_power_w),
+            ("vdd_vid_v", vdd_vid_v),
+            ("vddcr_vdd_v", vddcr_vdd_v),
+            ("vddcr_soc_v", vddcr_soc_v),
+            ("vdd_misc_v", vdd_misc_v),
+            ("cldo_vddp_v", cldo_vddp_v),
+            ("vddg_iod_v", vddg_iod_v),
+            ("vddg_ccd_v", vddg_ccd_v),
+            ("fclk_mhz", fclk_mhz),
+            ("uclk_mhz", uclk_mhz),
+            ("mclk_mhz", mclk_mhz),
+            ("iod_hotspot_c", iod_hotspot_c),
+        ]
+        .into_iter()
+        .map(|(n, x)| (n.to_owned(), *x))
+        .collect();
+        v.extend(ccd_l3_temps_c.iter().enumerate().map(|(i, t)| (format!("ccd_l3_temps_c[{i}]"), Some(*t))));
+        v
+    }
+
+    /// Live probe of `cpu_live` / `memory_live` / `disk_live` (elevated for the PawnIO fields, unelevated shows the
+    /// rest). Run with `-- --ignored --nocapture`. Reads the machine; read-only.
+    #[test]
+    #[ignore = "reads the live machine; run unelevated and elevated"]
+    fn hw_live_probe() {
+        use crate::specs::{disk_live, memory_live as mem_live};
+        // SAFETY: plain query of the process token; no arguments.
+        let admin = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() };
+        println!("hw_live_probe: IsUserAnAdmin={admin}");
+        let usage = vec![12.5f32; 64];
+        let tick = Duration::from_secs(1);
+
+        let t = Instant::now();
+        let _ = cpu_live(&usage);
+        println!("cpu_live first call: {} ms", t.elapsed().as_millis());
+        let t = Instant::now();
+        let _ = mem_live();
+        println!("memory_live first call: {} ms", t.elapsed().as_millis());
+        let t = Instant::now();
+        let first_disks = disk_live();
+        println!("disk_live first call (enumeration + read): {} ms, {} NVMe drives", t.elapsed().as_millis(), first_disks.len());
+
+        let (mut cpu_ms, mut mem_ms, mut disk_ms) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut cpu_last, mut mem_last, mut disk_last) = (None, None, None);
+        for _ in 0..10 {
+            std::thread::sleep(tick);
+            let t = Instant::now();
+            cpu_last = Some(cpu_live(&usage));
+            cpu_ms.push(t.elapsed().as_millis());
+            let t = Instant::now();
+            mem_last = Some(mem_live());
+            mem_ms.push(t.elapsed().as_millis());
+            let t = Instant::now();
+            disk_last = Some(disk_live());
+            disk_ms.push(t.elapsed().as_millis());
+        }
+        report("cpu_live serial (1 s apart)", &cpu_ms);
+        report("memory_live serial (1 s apart)", &mem_ms);
+        report("disk_live serial (1 s apart)", &disk_ms);
+
+        // Two calls 100 ms apart: the second is the first one's result.
+        std::thread::sleep(Duration::from_millis(700));
+        let a = cpu_live(&usage);
+        std::thread::sleep(Duration::from_millis(100));
+        let t = Instant::now();
+        let b = cpu_live(&usage);
+        println!("cpu_live twice 100 ms apart: identical={} (second call {} ms)", a == b, t.elapsed().as_millis());
+
+        if let Some(c) = &cpu_last {
+            println!("cpu_live sensor_status={:?} cores={} ccd_temps={:?}", c.sensor_status, c.cores.len(), c.ccd_temps);
+            for core in c.cores.iter().take(2) {
+                println!("  core {}: temp={:?} power={:?} voltage={:?} clock={:?} eff={:?} active={:?}", core.core, core.temp_c, core.power_w, core.voltage_v, core.clock_mhz, core.effective_clock_mhz, core.active_pct);
+            }
+            println!("  smu={:?}", c.smu);
+            if let Some(s) = &c.smu {
+                println!("  ppt_w={:?} iod_hotspot_c={:?}", s.ppt_w, s.iod_hotspot_c);
+            }
+        }
+        if let Some(m) = &mem_last {
+            println!("memory_live status={:?} module_temps={:?}", m.sensor_status, m.module_temps);
+        }
+        if let Some(d) = &disk_last {
+            for e in d {
+                println!(
+                    "disk_live NVMe {}: composite={:?} sensors={:?}",
+                    e.disk_number,
+                    e.health.as_ref().and_then(|h| h.composite_temp_c),
+                    e.health.as_ref().map(|h| h.temp_sensors.iter().map(|s| s.temp_c).collect::<Vec<_>>())
+                );
+            }
+        }
+
+        // cpu_live every 1 s and memory_live every 2 s from two threads (one shared worker) for ~10 s.
+        let (mut cpu_c, mut mem_c) = (Vec::new(), Vec::new());
+        std::thread::scope(|s| {
+            let a = s.spawn(|| {
+                let mut v = Vec::new();
+                for _ in 0..10 {
+                    let t = Instant::now();
+                    let _ = cpu_live(&usage);
+                    v.push(t.elapsed().as_millis());
+                    std::thread::sleep(tick);
+                }
+                v
+            });
+            let b = s.spawn(|| {
+                let mut v = Vec::new();
+                for _ in 0..5 {
+                    let t = Instant::now();
+                    let _ = mem_live();
+                    v.push(t.elapsed().as_millis());
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                v
+            });
+            cpu_c = a.join().unwrap();
+            mem_c = b.join().unwrap();
+        });
+        report("cpu_live concurrent with memory_live", &cpu_c);
+        report("memory_live concurrent with cpu_live", &mem_c);
+
+        // cpu_details 10 times 1 s apart: which SmuReadings fields and which clocks move.
+        let mut stats: Vec<(String, f32, f32)> = Vec::new();
+        let mut det_ms = Vec::new();
+        for _ in 0..10 {
+            std::thread::sleep(tick);
+            let t = Instant::now();
+            let d = cpu_details(&usage);
+            det_ms.push(t.elapsed().as_millis());
+            let Some(smu) = &d.smu else { continue };
+            for (name, v) in smu_fields(smu) {
+                let Some(v) = v else { continue };
+                match stats.iter_mut().find(|(n, ..)| *n == name) {
+                    Some((_, lo, hi)) => {
+                        *lo = lo.min(v);
+                        *hi = hi.max(v);
+                    }
+                    None => stats.push((name, v, v)),
+                }
+            }
+        }
+        report("cpu_details serial (1 s apart)", &det_ms);
+        for (name, lo, hi) in &stats {
+            println!("SMU {name}: min={lo} max={hi} {}", if lo == hi { "(constant)" } else { "(MOVED)" });
+        }
     }
 
     /// Live probe (needs PawnIO and an elevated process for the PawnIO fields; the unelevated run only shows the

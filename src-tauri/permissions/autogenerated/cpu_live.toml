@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cpu-live"
+description = "Enables the cpu_live command without any pre-configured scope."
+commands.allow = ["cpu_live"]
+
+[[permission]]
+identifier = "deny-cpu-live"
+description = "Denies the cpu_live command without any pre-configured scope."
+commands.deny = ["cpu_live"]

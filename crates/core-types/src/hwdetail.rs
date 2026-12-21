@@ -285,3 +285,73 @@ pub struct GpuSensors {
     /// Core voltage in millivolts.
     pub voltage_mv: Option<u32>,
 }
+
+/// Runtime-varying CPU readings for repeated polling. Static values (microcode, limits, FCLK/UCLK/MCLK,
+/// PM table version, Intel power limits) stay in `CpuDetails`. All measured rail voltages are live.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CpuLive {
+    pub sensor_status: SensorAccess,
+    /// Same type and semantics as `CpuDetails.cores`.
+    pub cores: Vec<CoreReading>,
+    pub ccd_temps: Vec<CcdTemp>,
+    /// AMD, documented power-management table versions only.
+    pub smu: Option<SmuLive>,
+}
+
+/// The live subset of `SmuReadings`: current values and measured rails, none of the limits or clocks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SmuLive {
+    pub ppt_w: Option<f32>,
+    pub tdc_a: Option<f32>,
+    pub edc_a: Option<f32>,
+    pub thm_c: Option<f32>,
+    pub soc_power_w: Option<f32>,
+    pub vdd_vid_v: Option<f32>,
+    pub vddcr_vdd_v: Option<f32>,
+    pub vddcr_soc_v: Option<f32>,
+    pub vdd_misc_v: Option<f32>,
+    pub cldo_vddp_v: Option<f32>,
+    pub vddg_iod_v: Option<f32>,
+    pub vddg_ccd_v: Option<f32>,
+    pub iod_hotspot_c: Option<f32>,
+    /// Core-complex L3 temperatures (only the ones that report), CCD 1 first.
+    pub ccd_l3_temps_c: Vec<f32>,
+}
+
+/// Runtime-varying memory readings for repeated polling: the DDR5 module temperatures.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryLive {
+    pub sensor_status: SensorAccess,
+    pub module_temps: Vec<ModuleTemp>,
+}
+
+/// Runtime-varying readings of one hardware GPU: same order and identity as `gpu_details`.
+/// Every value is `None` when the driver or the vendor library doesn't report it, never 0 for "unknown".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuLive {
+    pub vendor_id: Option<u32>,
+    pub device_id: Option<u32>,
+    pub pci_bus: Option<u32>,
+    pub pci_device: Option<u32>,
+    pub pci_function: Option<u32>,
+    pub temp_c: Option<f32>,
+    pub hotspot_c: Option<f32>,
+    pub power_w: Option<f32>,
+    pub fan_rpm: Option<u32>,
+    pub fan_pct: Option<u32>,
+    pub voltage_mv: Option<u32>,
+}
+
+/// Live NVMe health of one drive, joined to `DiskInfo` by `disk_number`. NVMe drives only (SATA stays a snapshot:
+/// its temperature read goes through SMART, which can spin up a sleeping HDD). `health` is `None` when this sample
+/// could not read the log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskLive {
+    pub disk_number: u32,
+    pub health: Option<NvmeHealthLog>,
+}

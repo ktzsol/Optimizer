@@ -347,6 +347,31 @@ pub(crate) fn read_raw(disk_number: u32) -> NvmeRaw {
     out
 }
 
+/// Result of `read_health_only`.
+#[derive(Debug)]
+pub(crate) enum HealthRead {
+    /// The raw 512-byte SMART / Health log page.
+    Payload(Vec<u8>),
+    /// The drive opened but did not return the log.
+    Failed,
+    /// The drive could not be opened with desired access 0: it is gone, or the disk numbers moved.
+    Gone,
+}
+
+/// Reads only the raw SMART / Health log of `\\.\PhysicalDrive{disk_number}` (no Identify): desired access 0, then
+/// GENERIC_READ, exactly as `read_raw` does. Read-only query IOCTLs only.
+pub(crate) fn read_health_only(disk_number: u32) -> HealthRead {
+    let mut opened_plain = false;
+    for desired in [0, GENERIC_READ.0] {
+        let Ok(h) = open(disk_number, desired) else { continue };
+        opened_plain |= desired == 0;
+        if let Ok(payload) = health_raw(&h) {
+            return HealthRead::Payload(payload);
+        }
+    }
+    if opened_plain { HealthRead::Failed } else { HealthRead::Gone }
+}
+
 /// Disk numbers with a probe worker that has not returned yet. A hung drive keeps its worker (and thread)
 /// alive; later refreshes see the number here and skip that disk instead of piling up more threads.
 static IN_FLIGHT: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
@@ -421,6 +446,12 @@ mod tests {
 
     fn ok_result() -> NvmeResult {
         NvmeResult { identify: Err(QueryError::AccessDenied), health: Ok(NvmeHealth::default()), access: Some("0") }
+    }
+
+    #[test]
+    fn health_only_read_of_a_missing_drive_is_gone() {
+        // No machine has 4 billion disks: the open fails and nothing else is attempted.
+        assert!(matches!(read_health_only(u32::MAX - 500), HealthRead::Gone));
     }
 
     #[test]

@@ -308,6 +308,28 @@ pub fn memory_details() -> core_types::MemoryDetails {
     hwsensors::memory_details()
 }
 
+/// Live: poll no faster than every 1000 ms while the view is visible. Blocking; never panics, never fails. The
+/// runtime-varying CPU readings (per-core clock, activity, temperature, power, voltage, per-CCD temperatures, AMD SMU
+/// current values and rails); static values stay in `cpu_details`. Same read-only worker as `cpu_details`.
+pub fn cpu_live(thread_usage: &[f32]) -> core_types::CpuLive {
+    hwsensors::cpu_live(thread_usage)
+}
+
+/// Live: poll no faster than every 2000 ms while the view is visible. Blocking; never panics, never fails. The DDR5
+/// module temperatures (`Unsupported` without DDR5, `Failed` while SMBIOS cannot be read); the slot list stays in
+/// `memory_details`.
+pub fn memory_live() -> core_types::MemoryLive {
+    hwsensors::memory_live()
+}
+
+/// Live: poll no faster than every 5000 ms while the view is visible. Blocking; never panics, never fails. The NVMe
+/// SMART / Health log of every NVMe drive, ordered by disk number (SATA drives are not read: that goes through SMART,
+/// which can spin up a sleeping HDD). A drive that does not answer within 1 s has `health: None` for that sample. Does
+/// not wait for `disk_info` / `disk_health`.
+pub fn disk_live() -> Vec<core_types::DiskLive> {
+    diskinfo::live()
+}
+
 static TIMINGS_LOCK: Mutex<()> = Mutex::new(());
 
 /// Win32 code PawnIO returns for STATUS_NOT_SUPPORTED.
