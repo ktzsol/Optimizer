@@ -85,6 +85,47 @@ export function applyDiskRejected(prev: DiskLiveMap): DiskLiveMap {
   return next;
 }
 
+/** Every kept drive sample stops counting as live (its poll went off); the next delivered sample makes it live again. */
+export function staleDiskLive(prev: DiskLiveMap): DiskLiveMap {
+  let changed = false;
+  for (const e of prev.values()) {
+    if (e.held <= LIVE_HOLD_TICKS) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return prev;
+  const next = new Map<number, DiskLiveEntry>();
+  for (const [n, e] of prev) next.set(n, { ...e, held: LIVE_HOLD_TICKS + 1 });
+  return next;
+}
+
+// --- one call at a time, not sooner than the minimum interval ---------------------------------------
+
+/** Result of a gated call: null = not started (the previous call is still out, or the minimum interval has not passed). */
+export type LiveGate = <T>(call: () => Promise<T>) => Promise<PromiseSettledResult<T> | null>;
+
+/** One gate per live command. `setTimer` is injectable for the checks; the default calls `window.setTimeout` at call time (never captured at module load: the capture mock replaces it). */
+export function createLiveGate(minMs: number, setTimer: (fn: () => void, ms: number) => unknown = (fn, ms) => window.setTimeout(fn, ms)): LiveGate {
+  let inFlight = false;
+  let cooling = false;
+  return async <T>(call: () => Promise<T>): Promise<PromiseSettledResult<T> | null> => {
+    if (inFlight || cooling) return null;
+    inFlight = true;
+    cooling = true;
+    setTimer(() => {
+      cooling = false;
+    }, minMs);
+    try {
+      // A synchronous throw of `call` becomes a rejection here, so the gate itself never rejects.
+      const [r] = await Promise.allSettled([new Promise<T>((resolve) => resolve(call()))]);
+      return r;
+    } finally {
+      inFlight = false;
+    }
+  };
+}
+
 // --- merging a live sample over its snapshot ---------------------------------------------------
 
 /** The limits and FCLK/UCLK/MCLK come from the snapshot, every measured value from the live sample. */

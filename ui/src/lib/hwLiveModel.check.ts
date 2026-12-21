@@ -8,6 +8,7 @@ import {
   applyRejected,
   applySample,
   applyStatusSample,
+  createLiveGate,
   emptyLive,
   isLive,
   isNvmeDisk,
@@ -18,6 +19,7 @@ import {
   mergeMemory,
   mergeSmu,
   memoryPollStops,
+  staleDiskLive,
   type DiskLiveMap,
   type LiveState,
 } from "./hwLiveModel.ts";
@@ -306,6 +308,26 @@ const status = (sensorStatus: SensorAccess): CpuLive => cpuLive({ sensorStatus }
   assert.equal(isNvmeDisk(info({ interface: null })), false);
   assert.equal(isNvmeDisk(info({ diskNumber: null })), false);
   assert.equal(isNvmeDisk(null), false);
+
+  // staleDiskLive: an empty map is returned as it is
+  assert.equal(staleDiskLive(empty), empty);
+  // a live entry stops counting as live while its poll is off, and says "Read at"
+  const stale = staleDiskLive(s4);
+  assert.equal(stale === s4, false);
+  const e0 = stale.get(0);
+  assert.equal(e0?.held, LIVE_HOLD_TICKS + 1);
+  assert.equal(e0 !== undefined && isLive(e0), false);
+  assert.equal(liveStatusText(e0, true), readAtText(400));
+  assert.equal(s4.get(0)?.held, 0); // the earlier map is not modified
+  assert.equal(stale.get(0)?.health.compositeTempC, 43); // the kept log stays
+  // an already-stale map is returned as it is
+  assert.equal(staleDiskLive(stale), stale);
+  // the next delivered sample with a health log makes the drive live again
+  const back = applyDiskSample(stale, [{ diskNumber: 0, health: log(44) }] as DiskLive[], 500);
+  const eb = back.get(0);
+  assert.equal(eb?.held, 0);
+  assert.equal(eb !== undefined && isLive(eb), true);
+  assert.equal(liveStatusText(eb, true), "Live");
 }
 
 // --- memoryPollStops
@@ -321,6 +343,67 @@ const status = (sensorStatus: SensorAccess): CpuLive => cpuLive({ sensorStatus }
     [undefined, false],
   ];
   for (const [st, want] of stops) assert.equal(memoryPollStops(st), want);
+}
+
+// --- createLiveGate (async: top-level await, so a failed assert exits non-zero)
+{
+  const timers: (() => void)[] = [];
+  const gate = createLiveGate(1000, (fn) => {
+    timers.push(fn);
+  });
+  let calls = 0;
+  let release: (v: number) => void = () => {};
+  const first = gate(() => {
+    calls++;
+    return new Promise<number>((resolve) => {
+      release = resolve;
+    });
+  });
+  assert.equal(calls, 1);
+  assert.equal(timers.length, 1);
+  // a second call while the first is pending: not started
+  const second = await gate(() => {
+    calls++;
+    return Promise.resolve(2);
+  });
+  assert.equal(second, null);
+  assert.equal(calls, 1);
+  release(7);
+  assert.deepEqual(await first, { status: "fulfilled", value: 7 });
+  // settled, but the timer has not run yet: not started
+  const tooSoon = await gate(() => {
+    calls++;
+    return Promise.resolve(3);
+  });
+  assert.equal(tooSoon, null);
+  assert.equal(calls, 1);
+  // after the timer ran: started
+  timers.shift()?.();
+  const third = await gate(() => {
+    calls++;
+    return Promise.resolve(4);
+  });
+  assert.deepEqual(third, { status: "fulfilled", value: 4 });
+  assert.equal(calls, 2);
+  assert.equal(timers.length, 1);
+
+  // a rejecting call: reported as rejected, the gate reopens after the timer
+  timers.shift()?.();
+  const rej = await gate(() => Promise.reject(new Error("boom")));
+  assert.equal(rej?.status, "rejected");
+  assert.equal(await gate(() => Promise.resolve(5)), null);
+  timers.shift()?.();
+  assert.deepEqual(await gate(() => Promise.resolve(6)), { status: "fulfilled", value: 6 });
+
+  // a synchronously throwing call: reported as rejected, no throw, the gate reopens after the timer
+  timers.shift()?.();
+  const thrown = await gate((): Promise<number> => {
+    throw new Error("sync");
+  });
+  assert.equal(thrown?.status, "rejected");
+  assert.equal(await gate(() => Promise.resolve(8)), null);
+  timers.shift()?.();
+  assert.deepEqual(await gate(() => Promise.resolve(9)), { status: "fulfilled", value: 9 });
 }
 
 console.log("hwLiveModel checks passed");

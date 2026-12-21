@@ -27,6 +27,7 @@ import {
   applyRejected,
   applySample,
   applyStatusSample,
+  createLiveGate,
   emptyLive,
   isNvmeDisk,
   liveStatusText,
@@ -35,6 +36,7 @@ import {
   mergeDisk,
   mergeGpus,
   mergeMemory,
+  staleDiskLive,
   type DiskLiveMap,
   type LiveState,
 } from "../lib/hwLiveModel";
@@ -301,11 +303,21 @@ export default function Dashboard({ active, elevated }: Props) {
   const memoryPolling = active && kind === "memory" && !memoryPollStops(memoryLive.data?.sensorStatus ?? memoryDetails.data?.sensorStatus);
   const diskPolling = active && kind === "disk" && isNvmeDisk(selectedInfo);
   // `immediate: false`: the snapshot requested on tab open is the first frame, the first live call follows one interval later.
-  // usePoll chains timeouts, so a call never starts before the previous one returned. A tick must never reject (that would end the poll).
+  // usePoll chains timeouts only inside one poll loop. What guarantees no overlap and the minimum interval across tab switches and window hide/show
+  // is one gate per command (created once per mounted page, outside the reset above): it starts no call while the previous one is out or
+  // before the minimum interval has passed, and such a tick does nothing. A tick must never reject (that would end the poll).
+  const [liveGates] = useState(() => ({
+    cpu: createLiveGate(LIVE_INTERVAL_MS.cpu),
+    gpu: createLiveGate(LIVE_INTERVAL_MS.gpu),
+    memory: createLiveGate(LIVE_INTERVAL_MS.memory),
+    disk: createLiveGate(LIVE_INTERVAL_MS.disk),
+  }));
   usePoll(
     async () => {
       const gen = liveGen.current;
-      const [r] = await Promise.allSettled([commands.cpuLive()]);
+      if (document.hidden) return; // a timer that fires after the window was hidden starts no call
+      const r = await liveGates.cpu(() => commands.cpuLive());
+      if (r === null) return; // not started: previous call still out, or too soon
       if (!mounted.current || gen !== liveGen.current) return;
       const now = Date.now();
       setCpuLive((prev) => (r.status === "fulfilled" ? applyStatusSample(prev, r.value, now) : applyRejected(prev, describeError(r.reason))));
@@ -315,7 +327,9 @@ export default function Dashboard({ active, elevated }: Props) {
   usePoll(
     async () => {
       const gen = liveGen.current;
-      const [r] = await Promise.allSettled([commands.gpuLive()]);
+      if (document.hidden) return;
+      const r = await liveGates.gpu(() => commands.gpuLive());
+      if (r === null) return;
       if (!mounted.current || gen !== liveGen.current) return;
       const now = Date.now();
       setGpuLive((prev) => (r.status === "fulfilled" ? applySample(prev, r.value, now) : applyRejected(prev, describeError(r.reason))));
@@ -325,7 +339,9 @@ export default function Dashboard({ active, elevated }: Props) {
   usePoll(
     async () => {
       const gen = liveGen.current;
-      const [r] = await Promise.allSettled([commands.memoryLive()]);
+      if (document.hidden) return;
+      const r = await liveGates.memory(() => commands.memoryLive());
+      if (r === null) return;
       if (!mounted.current || gen !== liveGen.current) return;
       const now = Date.now();
       setMemoryLive((prev) => (r.status === "fulfilled" ? applyStatusSample(prev, r.value, now) : applyRejected(prev, describeError(r.reason))));
@@ -335,13 +351,19 @@ export default function Dashboard({ active, elevated }: Props) {
   usePoll(
     async () => {
       const gen = liveGen.current;
-      const [r] = await Promise.allSettled([commands.diskLive()]);
+      if (document.hidden) return;
+      const r = await liveGates.disk(() => commands.diskLive());
+      if (r === null) return;
       if (!mounted.current || gen !== liveGen.current) return;
       const now = Date.now();
       setDiskLive((prev) => (r.status === "fulfilled" ? applyDiskSample(prev, r.value, now) : applyDiskRejected(prev)));
     },
     { enabled: diskPolling, intervalMs: LIVE_INTERVAL_MS.disk, pauseWhenHidden: true, immediate: false },
   );
+  // A kept drive sample stops saying "Live" while its poll is off; the next delivered sample makes it live again.
+  useEffect(() => {
+    if (!diskPolling) setDiskLive(staleDiskLive);
+  }, [diskPolling]);
 
   const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog, disks, cpuDetails, gpuDetails, memoryDetails, diskInfos].some((x) => x.loading);
 
@@ -381,6 +403,9 @@ export default function Dashboard({ active, elevated }: Props) {
 
   const topologySettled = topology.data !== null || topology.error !== null;
 
+  // "Live" only sits over a card whose snapshot is on screen without an error; otherwise the card shows the snapshot's own status.
+  const snapshotShown = (s: { data: unknown; error: string | null }) => s.data !== null && s.error === null;
+
   let detail: ReactNode = null;
   switch (selectedTab.kind) {
     case "cpu":
@@ -393,7 +418,7 @@ export default function Dashboard({ active, elevated }: Props) {
           series={loadSeries}
           elevated={elevated}
           details={{ ...cpuDetails, data: mergeCpu(cpuDetails.data, cpuLive.data) }}
-          liveText={liveStatusText(cpuLive, cpuPolling)}
+          liveText={snapshotShown(cpuDetails) ? liveStatusText(cpuLive, cpuPolling) : null}
         />
       );
       break;
@@ -404,7 +429,7 @@ export default function Dashboard({ active, elevated }: Props) {
           load={load.data}
           series={loadSeries}
           details={{ ...gpuDetails, data: mergeGpus(gpuDetails.data, gpuLive.data) }}
-          liveText={liveStatusText(gpuLive, gpuPolling)}
+          liveText={snapshotShown(gpuDetails) ? liveStatusText(gpuLive, gpuPolling) : null}
         />
       );
       break;
@@ -418,7 +443,7 @@ export default function Dashboard({ active, elevated }: Props) {
           timingsError={timingsError}
           onRetryTimings={() => loadTimings(true)}
           details={{ ...memoryDetails, data: mergeMemory(memoryDetails.data, memoryLive.data) }}
-          liveText={liveStatusText(memoryLive, memoryPolling)}
+          liveText={snapshotShown(memoryDetails) ? liveStatusText(memoryLive, memoryPolling) : null}
         />
       );
       break;
@@ -430,7 +455,11 @@ export default function Dashboard({ active, elevated }: Props) {
           info={mergeDisk(selectedInfo, diskLive)}
           health={disks}
           infos={diskInfos}
-          liveText={liveStatusText(selectedInfo?.diskNumber != null ? diskLive.get(selectedInfo.diskNumber) : null, diskPolling)}
+          liveText={
+            snapshotShown(diskInfos)
+              ? liveStatusText(selectedInfo?.diskNumber != null ? diskLive.get(selectedInfo.diskNumber) : null, diskPolling)
+              : null
+          }
         />
       );
       break;
