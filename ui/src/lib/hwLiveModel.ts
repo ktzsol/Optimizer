@@ -199,6 +199,18 @@ export function mergeDisk(info: DiskInfo | null, live: DiskLiveMap): DiskInfo | 
   return entry === undefined ? info : { ...info, nvmeLog: entry.health };
 }
 
+/** A snapshot that came back `busy` is asked for again by itself: at most `max` times per explicit request, `delayMs` after each busy reply. */
+export const SNAPSHOT_BUSY_RETRY = { delayMs: 1500, max: 2 } as const;
+
+/** True only for a settled, error-free snapshot whose status is `busy`, on the visible tab, with retries left. */
+export function snapshotRetryDue(
+  src: { data: { sensorStatus: SensorAccess } | null; error: string | null; loading: boolean },
+  visible: boolean,
+  retriesLeft: number,
+): boolean {
+  return visible && !src.loading && src.error === null && src.data?.sensorStatus === "busy" && retriesLeft > 0;
+}
+
 /** Memory sensors that will not come back on their own: stop polling. */
 export function memoryPollStops(status: SensorAccess | null | undefined): boolean {
   return status === "unsupported" || status === "notElevated";

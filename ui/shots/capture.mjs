@@ -150,6 +150,13 @@ export const SHOTS = [
   { name: "overview-cpu-sensors-live-failed", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 1400, height: 900, fast: 20, live: "failed" },
   { name: "overview-gpu-sensors-live-error", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];wait:1500;show:[data-card="gpu-sensors"]', width: 1400, height: 900, fast: 20, fail: "gpu_live" },
   { name: "overview-disk-live-error", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"];wait:2500', width: 1400, height: 900, fast: 20, fail: "disk_live" },
+  // A busy CPU / memory snapshot is asked for again by itself (at most twice, 1500 ms after each busy reply).
+  // The dev server runs React.StrictMode, which runs the CPU tab's mount effect twice: two explicit cpu_details requests (the first reply is
+  // dropped as outdated). So the CPU jobs use busyFirst 2 to leave one busy reply that counts (one retry), and busy-stays makes 2 + 2 = 4 calls
+  // (its own snapshotLimit); a production build makes 1 + 2. The memory tab opens by click, so one explicit request and busyFirst 1.
+  { name: "overview-cpu-sensors-busy-retry", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 1400, height: 900, fast: 20, busyFirst: 2 },
+  { name: "overview-cpu-sensors-busy-stays", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 1400, height: 900, fast: 20, sensors: "busy", live: "ok", snapshotLimit: 4 },
+  { name: "overview-memory-temps-busy-retry", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];wait:400;show:[data-card="memory-temps"]', width: 1400, height: 900, fast: 20, busyFirst: 1 },
   { name: "overview-errors", steps: "nav:dashboard;wait:2600", width: 900, height: 560, fail: "system_specs,list_tweaks,recent_cleanups,recent_startup_changes,network_status" },
   { name: "storage", steps: "nav:storage", width: 1400, height: 900 },
   { name: "storage", steps: "nav:storage", width: 900, height: 560 },
@@ -623,7 +630,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "", live = "", install = "" }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "", live = "", busyFirst = 0, install = "" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -643,7 +650,7 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors, live, install })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors, live, busyFirst: String(busyFirst), install })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);

@@ -36,6 +36,8 @@ import {
   mergeDisk,
   mergeGpus,
   mergeMemory,
+  SNAPSHOT_BUSY_RETRY,
+  snapshotRetryDue,
   staleDiskLive,
   type DiskLiveMap,
   type LiveState,
@@ -259,16 +261,20 @@ export default function Dashboard({ active, elevated }: Props) {
   // (the first activation included, and a re-activation), so switching from one drive to another does not ask again.
   const askedKinds = useRef(new Set<string>());
   const kind = selectedTab.kind;
+  // Retries left for a `busy` CPU / memory snapshot; only an explicit request (tab open, Refresh) refills it.
+  const busyRetries = useRef({ cpu: 0, memory: 0 });
   useEffect(() => {
     if (!active) return;
     switch (kind) {
       case "cpu":
+        busyRetries.current.cpu = SNAPSHOT_BUSY_RETRY.max;
         reloadCpuDetails();
         break;
       case "gpu":
         reloadGpuDetails();
         break;
       case "memory":
+        busyRetries.current.memory = SNAPSHOT_BUSY_RETRY.max;
         reloadMemoryDetails();
         break;
       case "disk":
@@ -279,6 +285,31 @@ export default function Dashboard({ active, elevated }: Props) {
     }
     askedKinds.current.add(kind);
   }, [active, kind, reloadCpuDetails, reloadGpuDetails, reloadMemoryDetails, reloadDiskInfos]);
+
+  // A snapshot that came back `busy` (another program held the sensors) is asked for again by itself, at most SNAPSHOT_BUSY_RETRY.max times
+  // per explicit request. This is a one-shot setTimeout armed by a reply, not usePoll and not an interval: a successful, failed, notElevated,
+  // unsupported or pawnIoMissing snapshot, a rejected call, leaving the tab or the page, a Refresh in flight (loading) and unmount all clear it.
+  // It reads the raw snapshot source, never the merged details prop. Only cpuDetails and memoryDetails carry a status; GPU and drives get no retry.
+  const cpuVisible = active && kind === "cpu";
+  useEffect(() => {
+    if (!snapshotRetryDue(cpuDetails, cpuVisible, busyRetries.current.cpu)) return;
+    const t = window.setTimeout(() => {
+      if (document.hidden) return; // window hidden: no call; the retry is dropped and left to Refresh or the next tab open
+      busyRetries.current.cpu -= 1;
+      reloadCpuDetails();
+    }, SNAPSHOT_BUSY_RETRY.delayMs);
+    return () => window.clearTimeout(t);
+  }, [cpuVisible, cpuDetails, reloadCpuDetails]);
+  const memoryVisible = active && kind === "memory";
+  useEffect(() => {
+    if (!snapshotRetryDue(memoryDetails, memoryVisible, busyRetries.current.memory)) return;
+    const t = window.setTimeout(() => {
+      if (document.hidden) return;
+      busyRetries.current.memory -= 1;
+      reloadMemoryDetails();
+    }, SNAPSHOT_BUSY_RETRY.delayMs);
+    return () => window.clearTimeout(t);
+  }, [memoryVisible, memoryDetails, reloadMemoryDetails]);
 
   // Live sensor figures of the visible hardware tab, laid over the snapshots above. They start over whenever the tab or the page is left,
   // so an old sample is never shown over a fresh snapshot; a reply that arrives after leaving is dropped by the generation check.
@@ -376,9 +407,15 @@ export default function Dashboard({ active, elevated }: Props) {
     reloadInterruptLog();
     loadTimings(true);
     if (disksAsked.current) reloadDisks();
-    if (kind === "cpu" || askedKinds.current.has("cpu")) reloadCpuDetails();
+    if (kind === "cpu" || askedKinds.current.has("cpu")) {
+      busyRetries.current.cpu = SNAPSHOT_BUSY_RETRY.max;
+      reloadCpuDetails();
+    }
     if (kind === "gpu" || askedKinds.current.has("gpu")) reloadGpuDetails();
-    if (kind === "memory" || askedKinds.current.has("memory")) reloadMemoryDetails();
+    if (kind === "memory" || askedKinds.current.has("memory")) {
+      busyRetries.current.memory = SNAPSHOT_BUSY_RETRY.max;
+      reloadMemoryDetails();
+    }
     if (kind === "disk" || askedKinds.current.has("disk")) reloadDiskInfos();
   }
 

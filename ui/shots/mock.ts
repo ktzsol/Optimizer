@@ -12,6 +12,8 @@
 //              as for elevated=0 (which implies notElevated when sensors is not given)
 //   &live=<SensorAccess>  forces the sensorStatus of cpu_live / memory_live only (the snapshot handlers keep using sensors=/elevated=);
 //              default = the same status as the snapshot. A status other than ok gives a sample shaped like the non-ok snapshot
+//   &busyFirst=<n>  the first n calls of cpu_details and, counted separately, the first n calls of memory_details reply as for the
+//              status busy; later calls use the status above (default 0). The live handlers are not affected
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
 // Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm
@@ -109,6 +111,10 @@ const SENSOR_STATUSES: SensorAccess[] = ["ok", "notElevated", "pawnIoMissing", "
 const SENSOR_STATUS: SensorAccess = SENSOR_STATUSES.find((x) => x === SENSORS_PARAM) ?? (ELEVATED ? "ok" : "notElevated");
 /** Status of the live samples (cpu_live, memory_live): forced by &live=, else the snapshot's. */
 const LIVE_STATUS: SensorAccess = SENSOR_STATUSES.find((x) => x === params.get("live")) ?? SENSOR_STATUS;
+/** The first this-many calls of cpu_details and of memory_details (each counted on its own) reply as for the status busy. */
+const BUSY_FIRST = Math.max(0, Math.floor(Number(params.get("busyFirst")) || 0));
+let cpuDetailsCalls = 0;
+let memoryDetailsCalls = 0;
 const FAST = Math.max(1, Number(params.get("fast")) || 1);
 
 // Timer acceleration lives here only: the real timers are kept for the harness's own waits, the app gets faster long timers.
@@ -479,12 +485,12 @@ function buildDiskInfos(): DiskInfo[] {
 }
 
 /** `cpu_details`: 8 cores, one CCD, AMD internal sensors; without the elevated readings only clock and activity remain. */
-function buildCpuDetails(): CpuDetails {
-  const full = SENSOR_STATUS === "ok";
+function buildCpuDetails(status: SensorAccess = SENSOR_STATUS): CpuDetails {
+  const full = status === "ok";
   const nullIf = <T,>(v: T): T | null => (full ? v : null);
   return {
     microcodeRevision: 0x0a601209,
-    sensorStatus: SENSOR_STATUS,
+    sensorStatus: status,
     cores: Array.from({ length: 8 }, (_, i) => ({
       core: i,
       logicalCpus: [2 * i, 2 * i + 1],
@@ -509,7 +515,7 @@ function buildCpuDetails(): CpuDetails {
 }
 
 /** `memory_details`: four populated slots as in the specs, two module temperature sensors when they can be read. */
-function buildMemoryDetails(): MemoryDetails {
+function buildMemoryDetails(status: SensorAccess = SENSOR_STATUS): MemoryDetails {
   return {
     slots: SPECS.memory.modules.map((m) => ({
       locator: m.locator,
@@ -519,8 +525,8 @@ function buildMemoryDetails(): MemoryDetails {
       totalWidthBits: 64,
       dataWidthBits: m.dataWidth,
     })),
-    sensorStatus: SENSOR_STATUS,
-    moduleTemps: SENSOR_STATUS === "ok" ? [{ smbusAddress: 0x18, tempC: 41.25 }, { smbusAddress: 0x1a, tempC: 43 }] : [],
+    sensorStatus: status,
+    moduleTemps: status === "ok" ? [{ smbusAddress: 0x18, tempC: 41.25 }, { smbusAddress: 0x1a, tempC: 43 }] : [],
   };
 }
 
@@ -2487,8 +2493,8 @@ const HANDLERS: Record<string, Handler> = {
   dram_timings: () => (ELEVATED ? DRAMTIMINGS : DRAMTIMINGS_NOT_ELEVATED),
   disk_health: () => buildDiskDetails(),
   disk_info: () => buildDiskInfos(),
-  cpu_details: () => buildCpuDetails(),
-  memory_details: () => buildMemoryDetails(),
+  cpu_details: () => buildCpuDetails(cpuDetailsCalls++ < BUSY_FIRST ? "busy" : SENSOR_STATUS),
+  memory_details: () => buildMemoryDetails(memoryDetailsCalls++ < BUSY_FIRST ? "busy" : SENSOR_STATUS),
   gpu_details: () => buildGpuDetails(),
   cpu_live: () => buildCpuLive(cpuLiveCalls++),
   memory_live: () => buildMemoryLive(memoryLiveCalls++),

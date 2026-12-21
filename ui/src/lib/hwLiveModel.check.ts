@@ -19,6 +19,8 @@ import {
   mergeMemory,
   mergeSmu,
   memoryPollStops,
+  SNAPSHOT_BUSY_RETRY,
+  snapshotRetryDue,
   staleDiskLive,
   type DiskLiveMap,
   type LiveState,
@@ -343,6 +345,27 @@ const status = (sensorStatus: SensorAccess): CpuLive => cpuLive({ sensorStatus }
     [undefined, false],
   ];
   for (const [st, want] of stops) assert.equal(memoryPollStops(st), want);
+}
+
+// --- snapshotRetryDue
+{
+  const src = (over: { data?: { sensorStatus: SensorAccess } | null; error?: string | null; loading?: boolean } = {}) => ({
+    data: { sensorStatus: "busy" as SensorAccess },
+    error: null as string | null,
+    loading: false,
+    ...over,
+  });
+  assert.equal(SNAPSHOT_BUSY_RETRY.max, 2);
+  assert.equal(snapshotRetryDue(src(), true, 2), true);
+  assert.equal(snapshotRetryDue(src(), true, 1), true);
+  for (const st of ["ok", "failed", "notElevated", "unsupported", "pawnIoMissing"] as const) {
+    assert.equal(snapshotRetryDue(src({ data: { sensorStatus: st } }), true, 2), false);
+  }
+  assert.equal(snapshotRetryDue(src({ data: null }), true, 2), false);
+  assert.equal(snapshotRetryDue(src({ loading: true }), true, 2), false);
+  assert.equal(snapshotRetryDue(src({ error: "boom" }), true, 2), false);
+  assert.equal(snapshotRetryDue(src(), false, 2), false);
+  assert.equal(snapshotRetryDue(src(), true, 0), false);
 }
 
 // --- createLiveGate (async: top-level await, so a failed assert exits non-zero)
