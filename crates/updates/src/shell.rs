@@ -1,6 +1,5 @@
-//! Opens the Windows Update settings page and vendor web pages. Nothing here accepts a
-//! caller-built command: the Settings URI is a constant and vendor addresses are validated
-//! by the caller before they get here.
+//! Opens web pages in the default browser. Nothing here accepts a caller-built command:
+//! addresses are validated by the caller before they get here.
 
 use core_types::AppError;
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch, IServiceProvider};
@@ -13,17 +12,6 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{BSTR, Interface, PCWSTR, w};
 
 use crate::com::ComGuard;
-
-pub fn open_windows_update_settings() -> Result<(), AppError> {
-    // SAFETY: all arguments are static NUL-terminated wide strings or null.
-    let result = unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:windowsupdate"), None, None, SW_SHOWNORMAL) };
-    // ShellExecuteW returns an HINSTANCE-typed value greater than 32 on success.
-    if result.0 as usize > 32 {
-        Ok(())
-    } else {
-        Err(AppError::Os(format!("couldn't open Windows Update settings (code {})", result.0 as usize)))
-    }
-}
 
 /// Opens `url` in the default browser. The caller has already validated the address.
 ///

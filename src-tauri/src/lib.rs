@@ -64,12 +64,6 @@ fn ipc_builder() -> Builder<tauri::Wry> {
             commands::usb_watch_active,
             commands::usb_device_details,
             commands::dram_timings,
-            commands::start_update_check,
-            commands::update_check_status,
-            commands::cancel_update_check,
-            commands::open_windows_update,
-            commands::vendor_hints,
-            commands::open_vendor_link,
             commands::get_settings,
             commands::list_tweaks,
             commands::security_status,
@@ -381,7 +375,7 @@ pub fn run() {
             let startup_service = Arc::new(StartupService::with_store(Arc::clone(&shared)));
             tweaks::register_startup_service(Arc::clone(&startup_service), elevation::is_elevated());
             app.manage(Arc::clone(&startup_service));
-            app.manage(Arc::new(UpdatesService::new(Arc::clone(&shared))));
+            app.manage(Arc::new(UpdatesService::new()));
             let tweaks_service = Arc::new(TweaksService::new(Arc::clone(&shared), backups.clone()));
             app.manage(Arc::clone(&tweaks_service));
             let tweaks_service_for_mcp = Arc::clone(&tweaks_service);

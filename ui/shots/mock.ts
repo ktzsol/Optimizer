@@ -1116,7 +1116,7 @@ function scanStatus(scanId: number): ScanProgress {
   return { scanId, driveId, state: "done", files: 1_284_317, dirs: 189_022, bytes: Math.round(570 * GB), currentDir: "", skipped: 37, elapsedMs: 41_800, error: null };
 }
 
-const SETTINGS: AppSettings = { allowedHosts: ["nvidia.com", "api.nvidia.com"] };
+const SETTINGS: AppSettings = { allowedHosts: ["github.com", "release-assets.githubusercontent.com"] };
 const STORE_HEALTH: StoreHealth = { kind: "ok" };
 const PING: PingResponse = { message: "pong", appVersion: "0.8.3", isElevated: ELEVATED };
 const DEFRAG_IDLE: DefragStatus | null = null;
@@ -1258,14 +1258,7 @@ function buildLegalText(): string {
 
 const INVENTORY: HardwareInventory = {
   collectedAt: BASE_TIME,
-  os: { caption: "Microsoft Windows 11 Pro", version: "10.0.26300", build: "26300" },
-  system: { manufacturer: "Micro-Star International", model: "MS-7E24" },
-  board: { manufacturer: "Micro-Star International Co., Ltd.", product: "MAG B650 TOMAHAWK WIFI", version: "1.0" },
-  bios: { manufacturer: "American Megatrends International, LLC.", version: "1.A30", releaseDate: "2025-08-12" },
-  cpus: [{ name: "AMD Ryzen 7 7800X3D 8-Core Processor", manufacturer: "AuthenticAMD", cores: 8, logicalProcessors: 16 }],
-  gpus: [{ name: "NVIDIA GeForce RTX 4080 SUPER", vendor: "NVIDIA", driverVersion: "32.0.15.7270", driverDate: "2025-10-02" }],
   drivers: buildDrivers(),
-  windowsUpdateLastSearch: "2026-03-13 18:02",
   warnings: [],
 };
 
@@ -1748,11 +1741,8 @@ const SETUP_OVERVIEW: SetupOverview = {
     },
   ],
   tools: [
-    { id: "chipset-amd", name: "AMD chipset drivers", purpose: "Chipset and power-plan drivers for AMD boards.", url: "https://www.amd.com/en/support", group: "chipset" },
-    { id: "ninite", name: "Ninite", purpose: "Installs common apps in one go.", url: "https://ninite.com", group: "apps" },
     { id: "rufus", name: "Rufus", purpose: "Creates a bootable Windows install USB.", url: "https://rufus.ie", group: "installMedia" },
     { id: "media-creation", name: "Media Creation Tool", purpose: "Downloads Windows and puts it on a USB stick.", url: "https://www.microsoft.com/software-download/windows11", group: "installMedia" },
-    { id: "chipset-intel", name: "Intel chipset drivers", purpose: "Chipset INF files for Intel boards.", url: "https://www.intel.com/content/www/us/en/download-center/home.html", group: "chipset" },
     { id: "mas", name: "Microsoft Activation Scripts", purpose: "Opens a menu in PowerShell where you choose how to activate Windows.", url: "https://example.invalid/activation-scripts/with/a/rather/long/address/that/has/to/wrap", group: "activation" },
   ],
   activationCommand: "irm https://example.invalid/activate | iex",
@@ -2446,7 +2436,6 @@ const HANDLERS: Record<string, Handler> = {
     return { path: "C:\\Users\\Alex\\Videos", bytes: 27 * GB, recycled: true };
   },
   hardware_inventory: () => INVENTORY,
-  open_windows_update: () => null,
   legal_doc: () => LEGAL_TEXT,
   list_interrupt_devices: () => interruptInventory(),
   plan_interrupt_changes: (a) =>

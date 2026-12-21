@@ -1,33 +1,22 @@
-//! Builds the hardware inventory from WMI. Every query is independent: a failure becomes a
-//! warning and the rest still run.
+//! Builds the installed-driver inventory from WMI. Every query is independent: a failure
+//! becomes a warning and the rest still run.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use core_types::{BiosInfo, BoardInfo, CpuInfo, DeviceDriver, GpuInfo, HardwareInventory, OsInfo, SystemInfo};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::System::UpdateAgent::{AutomaticUpdates, IAutomaticUpdates2};
-use windows::Win32::System::Variant::VT_DATE;
+use core_types::{DeviceDriver, HardwareInventory};
 
 use crate::com::ComGuard;
 use crate::driver_score::{DriverFacts, score_driver};
-use crate::parse::{cim_date, ole_datetime};
+use crate::parse::cim_date;
 use crate::wmi::{Val, Wmi, cell};
 
-const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 const DRIVER_QUERY_TIMEOUT: Duration = Duration::from_secs(45);
 
 fn empty_inventory(warnings: Vec<String>) -> HardwareInventory {
     HardwareInventory {
         collected_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-        os: OsInfo { caption: None, version: None, build: None },
-        system: SystemInfo { manufacturer: None, model: None },
-        board: BoardInfo { manufacturer: None, product: None, version: None },
-        bios: BiosInfo { manufacturer: None, version: None, release_date: None },
-        cpus: Vec::new(),
-        gpus: Vec::new(),
         drivers: Vec::new(),
-        windows_update_last_search: None,
         warnings,
     }
 }
@@ -49,7 +38,6 @@ pub(crate) fn collect() -> HardwareInventory {
         };
         fill_from_wmi(&wmi, &mut inv);
     }
-    inv.windows_update_last_search = last_search();
     inv
 }
 
@@ -63,49 +51,7 @@ fn run(wmi: &Wmi, inv: &mut HardwareInventory, class: &str, wql: &str, props: &[
     }
 }
 
-/// `SELECT <props> FROM <class>` with the default timeout.
-fn select(wmi: &Wmi, inv: &mut HardwareInventory, class: &str, props: &[&str]) -> Vec<Vec<Val>> {
-    let wql = format!("SELECT {} FROM {class}", props.join(", "));
-    run(wmi, inv, class, &wql, props, QUERY_TIMEOUT)
-}
-
 fn fill_from_wmi(wmi: &Wmi, inv: &mut HardwareInventory) {
-    if let Some(r) = select(wmi, inv, "Win32_OperatingSystem", &["Caption", "Version", "BuildNumber"]).first() {
-        inv.os = OsInfo { caption: cell(r, 0).string(), version: cell(r, 1).string(), build: cell(r, 2).string() };
-    }
-    if let Some(r) = select(wmi, inv, "Win32_ComputerSystem", &["Manufacturer", "Model"]).first() {
-        inv.system = SystemInfo { manufacturer: cell(r, 0).string(), model: cell(r, 1).string() };
-    }
-    if let Some(r) = select(wmi, inv, "Win32_BaseBoard", &["Manufacturer", "Product", "Version"]).first() {
-        inv.board = BoardInfo { manufacturer: cell(r, 0).string(), product: cell(r, 1).string(), version: cell(r, 2).string() };
-    }
-    // Never request the BIOS SerialNumber.
-    if let Some(r) = select(wmi, inv, "Win32_BIOS", &["Manufacturer", "SMBIOSBIOSVersion", "ReleaseDate"]).first() {
-        inv.bios = BiosInfo {
-            manufacturer: cell(r, 0).string(),
-            version: cell(r, 1).string(),
-            release_date: cell(r, 2).string().and_then(|d| cim_date(&d)),
-        };
-    }
-    inv.cpus = select(wmi, inv, "Win32_Processor", &["Name", "Manufacturer", "NumberOfCores", "NumberOfLogicalProcessors"])
-        .into_iter()
-        .map(|r| CpuInfo {
-            name: cell(&r, 0).string(),
-            manufacturer: cell(&r, 1).string(),
-            cores: cell(&r, 2).u32(),
-            logical_processors: cell(&r, 3).u32(),
-        })
-        .collect();
-    inv.gpus = select(wmi, inv, "Win32_VideoController", &["Name", "AdapterCompatibility", "DriverVersion", "DriverDate"])
-        .into_iter()
-        .map(|r| GpuInfo {
-            name: cell(&r, 0).string(),
-            vendor: cell(&r, 1).string(),
-            driver_version: cell(&r, 2).string(),
-            driver_date: cell(&r, 3).string().and_then(|d| cim_date(&d)),
-        })
-        .collect();
-
     let props = ["DeviceName", "DeviceClass", "DriverVersion", "DriverDate", "DriverProviderName", "Manufacturer", "IsSigned", "DeviceID"];
     let wql = "SELECT DeviceName, DeviceClass, DriverVersion, DriverDate, DriverProviderName, Manufacturer, IsSigned, DeviceID \
                FROM Win32_PnPSignedDriver";
@@ -157,17 +103,4 @@ fn fill_from_wmi(wmi: &Wmi, inv: &mut HardwareInventory) {
     drivers.sort_by(|a, b| (&a.device_class, &a.device_name).cmp(&(&b.device_class, &b.device_name)));
     drivers.dedup();
     inv.drivers = drivers;
-}
-
-/// When Windows Update last searched successfully; any failure -> `None`.
-fn last_search() -> Option<String> {
-    // SAFETY: COM is initialised by `collect`'s guard, which outlives these objects; the VARIANT
-    // member read matches its `vt` tag.
-    unsafe {
-        let au: IAutomaticUpdates2 = CoCreateInstance(&AutomaticUpdates, None, CLSCTX_INPROC_SERVER).ok()?;
-        let results = au.Results().ok()?;
-        let v = results.LastSearchSuccessDate().ok()?;
-        let inner = &v.Anonymous.Anonymous;
-        (inner.vt == VT_DATE).then(|| ole_datetime(inner.Anonymous.date)).flatten()
-    }
 }

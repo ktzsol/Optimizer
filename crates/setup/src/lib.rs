@@ -315,14 +315,10 @@ mod tests {
         let profile_ids: Vec<&str> = o.profiles.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(profile_ids, ["normal", "advanced"]);
         let tool_ids: Vec<&str> = o.tools.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(
-            tool_ids,
-            ["geek_uninstaller", "nvcleanstall", "process_lasso", "fancontrol", "ninite", "amd_chipset", "intel_chipset", "mas", "windows_download", "rufus"]
-        );
+        assert_eq!(tool_ids, ["mas", "windows_download", "rufus"]);
         let activation: Vec<&str> =
             o.tools.iter().filter(|t| t.group == SetupToolGroup::Activation).map(|t| t.id.as_str()).collect();
         assert_eq!(activation, ["mas"]);
-        assert_eq!(o.tools.iter().filter(|t| t.group == SetupToolGroup::Chipset).count(), 2);
         assert_eq!(o.tools.iter().filter(|t| t.group == SetupToolGroup::InstallMedia).count(), 2);
         assert_eq!(o.activation_command, activation::MAS_COMMAND);
     }

@@ -1,8 +1,7 @@
-//! The only network code in the app. One function, `get`, performs an HTTPS GET against a
-//! fixed allow-list of hosts. Redirects are followed only by `get_following_redirects`, only to
-//! allow-listed https hosts, at most 3 hops (`get` never follows them). Cookies are never sent (the
-//! only credentials sent are headers a caller adds explicitly, and only to the first host), and the
-//! response size is capped.
+//! The only network code in the app. One function, `get_following_redirects`, performs an HTTPS
+//! GET against a fixed allow-list of hosts. Redirects are followed only to allow-listed https
+//! hosts, at most 3 hops. Cookies are never sent (the only credentials sent are headers a caller
+//! adds explicitly, and only to the first host), and the response size is capped.
 
 use std::time::Duration;
 
@@ -10,8 +9,6 @@ use std::time::Duration;
 pub const ALLOWED_HOSTS: &[&str] = &[
     "github.com",
     "release-assets.githubusercontent.com",
-    "gfwsl.geforce.com",
-    "www.nvidia.com",
 ];
 
 /// Most redirect hops `get_following_redirects` will follow.
@@ -132,16 +129,6 @@ fn is_redirect(status: u32) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
-/// HTTPS GET of an allow-listed address. Returns the body of a 200 response.
-pub fn get(req: &Request) -> Result<Vec<u8>, NetError> {
-    let (host, target) = validate(req.url)?;
-    validate_headers(req.headers)?;
-    match imp::fetch(&host, &target, req, true)? {
-        Fetched::Body(b) => Ok(b),
-        Fetched::Redirect { status, .. } => Err(NetError::Http(status)),
-    }
-}
-
 /// Validates a redirect's Location: it must be present, absolute https and allow-listed.
 /// Returns the (host, target) of the next hop.
 fn next_hop(location: Option<&str>, status: u16) -> Result<(String, String), NetError> {
@@ -149,8 +136,9 @@ fn next_hop(location: Option<&str>, status: u16) -> Result<(String, String), Net
     validate(location)
 }
 
-/// Like `get`, but follows up to `max_redirects` (clamped to `MAX_REDIRECTS`) redirects. Every hop
-/// must be an absolute https URL on the allow-list. The request headers go to the first host only.
+/// HTTPS GET of an allow-listed address; returns the body of a 200 response. Follows up to
+/// `max_redirects` (clamped to `MAX_REDIRECTS`) redirects. Every hop must be an absolute https URL on
+/// the allow-list. The request headers go to the first host only.
 pub fn get_following_redirects(req: &Request, max_redirects: usize) -> Result<Vec<u8>, NetError> {
     let limit = max_redirects.min(MAX_REDIRECTS);
     let (mut host, mut target) = validate(req.url)?;
@@ -370,53 +358,57 @@ mod tests {
 
     #[test]
     fn https_host_accepts() {
-        assert_eq!(https_host("https://www.nvidia.com"), Ok("www.nvidia.com"));
-        assert_eq!(https_host("https://www.nvidia.com/"), Ok("www.nvidia.com"));
-        assert_eq!(https_host("https://www.nvidia.com/a/b?c=d#e"), Ok("www.nvidia.com"));
-        assert_eq!(https_host("https://www.nvidia.com?x=1"), Ok("www.nvidia.com"));
-        assert_eq!(https_host("https://www.nvidia.com#frag"), Ok("www.nvidia.com"));
-        assert_eq!(https_host("https://WWW.NVIDIA.COM/x"), Ok("WWW.NVIDIA.COM"));
+        assert_eq!(https_host("https://github.com"), Ok("github.com"));
+        assert_eq!(https_host("https://github.com/"), Ok("github.com"));
+        assert_eq!(https_host("https://github.com/a/b?c=d#e"), Ok("github.com"));
+        assert_eq!(https_host("https://github.com?x=1"), Ok("github.com"));
+        assert_eq!(https_host("https://github.com#frag"), Ok("github.com"));
+        assert_eq!(https_host("https://GITHUB.COM/x"), Ok("GITHUB.COM"));
         assert_eq!(https_host("https://pcsupport.lenovo.com/"), Ok("pcsupport.lenovo.com"));
     }
 
     #[test]
     fn https_host_rejects() {
         let bad = [
-            "http://www.nvidia.com/",
-            "HTTPS://www.nvidia.com/",
+            "http://github.com/",
+            "HTTPS://github.com/",
             "https://",
             "https:///path",
-            "https://www.nvidia.com:443/",
-            "https://user@www.nvidia.com/",
-            "https://user:pw@www.nvidia.com/",
-            "https://www.nvidia.com/a b",
-            "https://www.nvidia.com/\"x",
-            "https://www.nvidia.com/<x>",
-            "https://www.nvidia.com\\evil",
-            "https://www.nvidia.com/a\\b",
-            "https://www.nvidia.com/\n",
-            "https://www.nv idia.com/",
-            "https://www.nvidia.com@evil.example/",
+            "https://github.com:443/",
+            "https://user@github.com/",
+            "https://user:pw@github.com/",
+            "https://github.com/a b",
+            "https://github.com/\"x",
+            "https://github.com/<x>",
+            "https://github.com\\evil",
+            "https://github.com/a\\b",
+            "https://github.com/\n",
+            "https://git hub.com/",
+            "https://github.com@evil.example/",
             "https://exämple.com/",
             "https://[::1]/",
-            "ftp://www.nvidia.com/",
+            "ftp://github.com/",
             "",
         ];
         for u in bad {
             assert!(https_host(u).is_err(), "should reject {u:?}");
         }
-        let long = format!("https://www.nvidia.com/{}", "a".repeat(2100));
+        let long = format!("https://github.com/{}", "a".repeat(2100));
         assert!(https_host(&long).is_err());
     }
 
     #[test]
     fn disallowed_hosts_never_touch_the_network() {
-        let r = Request { url: "https://example.com/", max_bytes: 10, timeout: Duration::from_secs(1), headers: &[] };
-        assert!(matches!(get(&r), Err(NetError::NotAllowed(_))));
-        let r = Request { url: "https://www.nvidia.com.evil.example/", max_bytes: 10, timeout: Duration::from_secs(1), headers: &[] };
-        assert!(matches!(get(&r), Err(NetError::NotAllowed(_))));
-        let r = Request { url: "http://www.nvidia.com/", max_bytes: 10, timeout: Duration::from_secs(1), headers: &[] };
-        assert!(matches!(get(&r), Err(NetError::NotAllowed(_))));
+        for url in [
+            "https://example.com/",
+            "https://github.com.evil.example/",
+            "http://github.com/",
+            "https://www.nvidia.com/",
+            "https://gfwsl.geforce.com/",
+        ] {
+            let r = Request { url, max_bytes: 10, timeout: Duration::from_secs(1), headers: &[] };
+            assert!(matches!(get_following_redirects(&r, 0), Err(NetError::NotAllowed(_))), "should reject {url}");
+        }
     }
 
     #[test]
@@ -445,17 +437,17 @@ b")],
             many.to_vec(),
         ];
         for h in cases {
-            let r = Request { url: "https://www.nvidia.com/x", max_bytes: 10, timeout: Duration::from_secs(1), headers: &h };
-            assert!(matches!(get(&r), Err(NetError::NotAllowed(_))), "should reject {h:?}");
+            let r = Request { url: "https://github.com/x", max_bytes: 10, timeout: Duration::from_secs(1), headers: &h };
+            assert!(matches!(get_following_redirects(&r, 0), Err(NetError::NotAllowed(_))), "should reject {h:?}");
         }
     }
 
     #[test]
     fn target_strips_fragment_and_defaults_path() {
-        assert_eq!(validate("https://www.nvidia.com").unwrap().1, "/");
-        assert_eq!(validate("https://www.nvidia.com/a?b=1#f").unwrap().1, "/a?b=1");
-        assert_eq!(validate("https://www.NVIDIA.com?b=1").unwrap(), ("www.nvidia.com".to_owned(), "/?b=1".to_owned()));
-        assert_eq!(validate("https://www.nvidia.com#f").unwrap().1, "/");
+        assert_eq!(validate("https://github.com").unwrap().1, "/");
+        assert_eq!(validate("https://github.com/a?b=1#f").unwrap().1, "/a?b=1");
+        assert_eq!(validate("https://GitHub.com?b=1").unwrap(), ("github.com".to_owned(), "/?b=1".to_owned()));
+        assert_eq!(validate("https://github.com#f").unwrap().1, "/");
     }
 
     #[test]
@@ -485,9 +477,9 @@ b")],
 
     #[test]
     #[ignore = "contacts the network"]
-    fn live_nvidia_home() {
-        let r = Request { url: "https://www.nvidia.com/", max_bytes: 8 * 1024 * 1024, timeout: Duration::from_secs(10), headers: &[] };
-        match get(&r) {
+    fn live_github_home() {
+        let r = Request { url: "https://github.com/", max_bytes: 8 * 1024 * 1024, timeout: Duration::from_secs(10), headers: &[] };
+        match get_following_redirects(&r, 0) {
             Ok(b) => println!("fetched {} bytes", b.len()),
             Err(NetError::Http(c)) => println!("status {c}"),
             Err(e) => panic!("{e}"),

@@ -129,22 +129,6 @@ export const commands = {
 	usbDeviceDetails: (hubId: string, port: number) => __TAURI_INVOKE<UsbDeviceDetails>("usb_device_details", { hubId, port }),
 	/**  Live DRAM timings of AMD Zen memory controllers via the user-installed PawnIO driver. Read-only. */
 	dramTimings: () => __TAURI_INVOKE<DramTimings>("dram_timings"),
-	/**  Starts a read-only Windows Update search and returns its check id; poll `update_check_status`. */
-	startUpdateCheck: () => __TAURI_INVOKE<number>("start_update_check"),
-	updateCheckStatus: (checkId: number) => __TAURI_INVOKE<UpdateCheckProgress>("update_check_status", { checkId }),
-	cancelUpdateCheck: (checkId: number) => __TAURI_INVOKE<null>("cancel_update_check", { checkId }),
-	/**  Opens the Windows Update page of Settings. Takes no input. */
-	openWindowsUpdate: () => __TAURI_INVOKE<null>("open_windows_update"),
-	/**
-	 *  Vendor update hints. Contacts the vendor sites only when `online` is true; otherwise it
-	 *  reports cached lookups.
-	 */
-	vendorHints: (online: boolean) => __TAURI_INVOKE<VendorHints>("vendor_hints", { online }),
-	/**
-	 *  Opens the vendor page behind a hint id from the last `vendor_hints` result, in the user's
-	 *  browser and without admin rights.
-	 */
-	openVendorLink: (hintId: string) => __TAURI_INVOKE<null>("open_vendor_link", { hintId }),
 	getSettings: () => __TAURI_INVOKE<AppSettings>("get_settings"),
 	/**  The fixed tweak catalog with each tweak's current state on this PC. Read-only. */
 	listTweaks: () => __TAURI_INVOKE<TweakList>("list_tweaks"),
@@ -312,20 +296,6 @@ export type AppSettings = {
 	allowedHosts: string[],
 };
 
-export type BiosInfo = {
-	manufacturer: string | null,
-	/**  SMBIOSBIOSVersion. */
-	version: string | null,
-	/**  `YYYY-MM-DD`. */
-	releaseDate: string | null,
-};
-
-export type BoardInfo = {
-	manufacturer: string | null,
-	product: string | null,
-	version: string | null,
-};
-
 export type BoardSpecs = {
 	systemManufacturer: string | null,
 	systemProduct: string | null,
@@ -356,8 +326,6 @@ export type CcdTemp = {
 	ccd: number,
 	tempC: number | null,
 };
-
-export type CheckState = "running" | "done" | "cancelled" | "failed";
 
 /**  One entry of the fixed, compiled-in cleanup catalog. The UI can only name these ids. */
 export type CleanupCategoryInfo = {
@@ -485,13 +453,6 @@ export type CpuDetails = {
 	/**  AMD SMU readings; only for documented power-management table versions. */
 	smu: SmuReadings | null,
 	intelLimits: IntelPowerLimits | null,
-};
-
-export type CpuInfo = {
-	name: string | null,
-	manufacturer: string | null,
-	cores: number | null,
-	logicalProcessors: number | null,
 };
 
 export type CpuSpecs = {
@@ -716,14 +677,6 @@ export type DriveKind = "fixed" | "removable" | "network" | "optical" | "ramDisk
 /**  What kind of storage hardware backs a drive, as far as Windows can tell. */
 export type DriveMedia = "hdd" | "ssd" | "unknown";
 
-export type DriverUpdateInfo = {
-	class: string | null,
-	manufacturer: string | null,
-	model: string | null,
-	provider: string | null,
-	versionDate: string | null,
-};
-
 export type EthernetAdapterSettings = {
 	/**  DriverDesc. */
 	name: string,
@@ -753,14 +706,6 @@ export type ExtensionStat = {
 	ext: string,
 	bytes: number,
 	files: number,
-};
-
-export type GpuInfo = {
-	name: string | null,
-	/**  AdapterCompatibility. */
-	vendor: string | null,
-	driverVersion: string | null,
-	driverDate: string | null,
 };
 
 /**
@@ -818,25 +763,13 @@ export type HardwareFixLevel = "full" | "partial" | "none";
 export type HardwareInventory = {
 	/**  Unix seconds. */
 	collectedAt: number,
-	os: OsInfo,
-	system: SystemInfo,
-	board: BoardInfo,
-	bios: BiosInfo,
-	cpus: CpuInfo[],
-	gpus: GpuInfo[],
 	/**  Every installed PnP device driver (one row per device; identical rows are merged). */
 	drivers: DeviceDriver[],
-	/**  `YYYY-MM-DD HH:MM` (UTC) of the last successful Windows Update search. */
-	windowsUpdateLastSearch: string | null,
 	/**  Per-query failures or timeouts; never fatal. */
 	warnings: string[],
 };
 
 export type HealthSource = "nvme" | "wmi";
-
-export type HintComponent = "gpu" | "firmware" | "chipset";
-
-export type HintStatus = "updateAvailable" | "upToDate" | "checkVendorPage" | "unknown";
 
 /**  A drive that holds Windows install files and can take an answer file. */
 export type InstallDrive = {
@@ -1251,12 +1184,6 @@ export type NvmeTempSensor = {
 	tempC: number,
 };
 
-export type OsInfo = {
-	caption: string | null,
-	version: string | null,
-	build: string | null,
-};
-
 export type OsSpecs = {
 	name: string | null,
 	version: string | null,
@@ -1380,8 +1307,6 @@ export type Reason = {
 	/**  Points added (positive) or removed (negative) from the score. */
 	weight: number,
 };
-
-export type RebootBehavior = "never" | "mayRequire" | "always" | "unknown";
 
 /**  What `recycle_scan_item` did. Only returned when the item really is in the Recycle Bin. */
 export type RecycleOutcome = {
@@ -1545,7 +1470,7 @@ export type SetupTool = {
 };
 
 /**  Which Setup step a tool is listed under. */
-export type SetupToolGroup = "apps" | "chipset" | "activation" | 
+export type SetupToolGroup = "activation" | 
 /**  Tools that make a Windows install USB. */
 "installMedia";
 
@@ -1713,11 +1638,6 @@ export type StoreHealth = { kind: "ok" } |
 { kind: "recovered"; movedTo: string } | 
 /**  Nothing will be saved this session. */
 { kind: "memoryOnly"; reason: string };
-
-export type SystemInfo = {
-	manufacturer: string | null,
-	model: string | null,
-};
 
 /**  Whole-system load, sampled alongside the process list. */
 export type SystemLoad = {
@@ -1955,37 +1875,6 @@ export type TweakSource = "documented" | "community";
 
 export type TweakStatus = "applied" | "notApplied" | "partial" | "notApplicable";
 
-export type UpdateCheckProgress = {
-	checkId: number,
-	state: CheckState,
-	elapsedSecs: number,
-	/**  Empty unless `Done`. */
-	items: UpdateItem[],
-	/**  True when Windows Update offered more updates than `items` holds. */
-	truncated: boolean,
-	/**  `Some` only when `Failed`. */
-	error: string | null,
-};
-
-export type UpdateItem = {
-	updateId: string,
-	title: string,
-	kind: UpdateKind,
-	categories: string[],
-	/**  MsrcSeverity; `None` when empty. */
-	severity: string | null,
-	/**  Without the `KB` prefix, as Windows Update returns them. */
-	kbArticles: string[],
-	maxDownloadBytes: number | null,
-	reboot: RebootBehavior,
-	mandatory: boolean,
-	/**  LastDeploymentChangeTime, `YYYY-MM-DD`. */
-	published: string | null,
-	driver: DriverUpdateInfo | null,
-};
-
-export type UpdateKind = "security" | "critical" | "driver" | "other";
-
 export type UsbAttachment = "cpu" | "chipset" | "addOn" | "virtual" | "unknown";
 
 export type UsbCompanion = {
@@ -2127,31 +2016,6 @@ export type UsbTopology = {
 	hubs: UsbHub[],
 	/**  User-readable, de-duplicated notes about partial failures. */
 	warnings: string[],
-};
-
-export type VendorHint = {
-	/**  Stable id such as `gpu:0` or `firmware`; passed to `open_vendor_link`. */
-	id: string,
-	component: HintComponent,
-	device: string,
-	vendor: string,
-	/**  In the vendor's own format ("616.56", BIOS "F12b"). */
-	installed: string | null,
-	installedDate: string | null,
-	latest: string | null,
-	latestDate: string | null,
-	status: HintStatus,
-	/**  `None` = no link. */
-	linkLabel: string | null,
-	note: string | null,
-	/**  Unix seconds of the data behind `latest`; `None` if never looked up. */
-	checkedAt: number | null,
-};
-
-export type VendorHints = {
-	hints: VendorHint[],
-	/**  This call used the network. */
-	online: boolean,
 };
 
 export type VpnInfo = {

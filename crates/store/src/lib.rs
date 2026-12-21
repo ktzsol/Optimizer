@@ -344,27 +344,6 @@ impl Store {
         )
     }
 
-    /// Most recent journal rows whose kind starts with `kind_prefix` (e.g. `startup.`; an empty
-    /// prefix matches everything), newest first.
-    /// Cached vendor lookup as `(fetched_at, body)`.
-    pub fn cache_get(&self, key: &str) -> Result<Option<(u64, String)>> {
-        self.conn
-            .query_row("SELECT fetched_at, body FROM vendor_cache WHERE key = ?1", [key], |r| {
-                Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), r.get::<_, String>(1)?))
-            })
-            .optional()
-    }
-
-    /// Inserts or replaces a cached vendor lookup.
-    pub fn cache_put(&self, key: &str, now: u64, body: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO vendor_cache (key, fetched_at, body) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body",
-            params![key, sql_ts(now), body],
-        )?;
-        Ok(())
-    }
-
     /// Reads one app setting.
     pub fn setting_get(&self, key: &str) -> Result<Option<String>> {
         self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get::<_, String>(0)).optional()
@@ -500,6 +479,8 @@ impl Store {
         rows.next().transpose()
     }
 
+    /// Most recent journal rows whose kind starts with `kind_prefix` (e.g. `startup.`; an empty
+    /// prefix matches everything), newest first.
     pub fn journal_recent(&self, kind_prefix: &str, limit: u32) -> Result<Vec<JournalRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, at, kind, target_id, detail, status, finished_at, message FROM journal \
@@ -780,17 +761,6 @@ mod tests {
         assert!(stuck_row.message.as_deref().unwrap().contains("check whether"));
         assert_eq!(rows.iter().find(|r| r.id == done).unwrap().status, "ok", "finished rows are untouched");
         assert_eq!(s.journal_interrupt_pending(200).unwrap(), 0);
-    }
-
-    #[test]
-    fn vendor_cache_roundtrip_and_overwrite() {
-        let st = Store::open_in_memory().unwrap();
-        assert_eq!(st.cache_get("k").unwrap(), None);
-        st.cache_put("k", 100, "one").unwrap();
-        assert_eq!(st.cache_get("k").unwrap(), Some((100, "one".to_owned())));
-        st.cache_put("k", 200, "two").unwrap();
-        assert_eq!(st.cache_get("k").unwrap(), Some((200, "two".to_owned())));
-        assert_eq!(st.cache_get("other").unwrap(), None);
     }
 
     #[test]

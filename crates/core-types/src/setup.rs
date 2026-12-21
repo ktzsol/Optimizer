@@ -33,8 +33,6 @@ pub struct SetupTool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum SetupToolGroup {
-    Apps,
-    Chipset,
     Activation,
     /// Tools that make a Windows install USB.
     InstallMedia,

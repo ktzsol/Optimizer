@@ -4358,12 +4358,8 @@ version = "0.8.3"
 dependencies = [
  "core-types",
  "net",
- "serde",
- "serde_json",
  "sha2 0.11.1",
- "store",
  "windows",
- "windows-core",
 ]
 
 [[package]]

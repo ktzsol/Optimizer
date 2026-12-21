@@ -36,10 +36,7 @@ pub use network::*;
 pub use usb::{
     UsbAttachment, UsbCompanion, UsbController, UsbDevice, UsbDeviceDetails, UsbEndpoint, UsbHub, UsbPort, UsbPortStatus, UsbPowerState, UsbSpeed, UsbTopology,
 };
-pub use updates::{
-    BiosInfo, BoardInfo, CheckState, CpuInfo, DeviceDriver, DriverUpdateInfo, GpuInfo, HardwareInventory, HintComponent, HintStatus, OsInfo,
-    RebootBehavior, SystemInfo, UpdateCheckProgress, UpdateItem, UpdateKind, VendorHint, VendorHints,
-};
+pub use updates::{DeviceDriver, HardwareInventory};
 pub use interrupts::{
     InterruptChange, InterruptField, InterruptInventory, InterruptMode, InterruptPlan, InterruptPlanItem, InterruptRunItem,
     InterruptRunResult, InterruptSettings, InterruptSupport, PciDevice,

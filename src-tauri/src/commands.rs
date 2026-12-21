@@ -8,7 +8,7 @@ use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
     ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
-    CpuDetails, DiskDetail, DiskInfo, DramTimings, GpuSensors, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, PresetPlan, SetupOverview, SystemSpecs, UpdateCheckProgress, UsbDeviceDetails, UsbTopology, VendorHints,
+    CpuDetails, DiskDetail, DiskInfo, DramTimings, GpuSensors, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, PresetPlan, SetupOverview, SystemSpecs, UsbDeviceDetails, UsbTopology,
 };
 use interrupts::{InterruptsContext, InterruptsService};
 use startup::StartupService;
@@ -442,55 +442,6 @@ pub async fn usb_watch_active(state: State<'_, UsbWatch>) -> Result<bool, AppErr
 #[specta::specta]
 pub async fn dram_timings() -> Result<DramTimings, AppError> {
     blocking(updates::specs::dram_timings).await
-}
-
-/// Starts a read-only Windows Update search and returns its check id; poll `update_check_status`.
-#[tauri::command]
-#[specta::specta]
-pub async fn start_update_check(service: State<'_, Arc<UpdatesService>>) -> Result<u32, AppError> {
-    let service = Arc::clone(&service);
-    blocking(move || service.start_check()).await?
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn update_check_status(
-    service: State<'_, Arc<UpdatesService>>,
-    check_id: u32,
-) -> Result<UpdateCheckProgress, AppError> {
-    service.check_status(check_id)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn cancel_update_check(service: State<'_, Arc<UpdatesService>>, check_id: u32) -> Result<(), AppError> {
-    service.cancel_check(check_id)
-}
-
-/// Opens the Windows Update page of Settings. Takes no input.
-#[tauri::command]
-#[specta::specta]
-pub async fn open_windows_update() -> Result<(), AppError> {
-    blocking(updates::open_windows_update_settings).await?
-}
-
-/// Vendor update hints. Contacts the vendor sites only when `online` is true; otherwise it
-/// reports cached lookups.
-#[tauri::command]
-#[specta::specta]
-pub async fn vendor_hints(service: State<'_, Arc<UpdatesService>>, online: bool) -> Result<VendorHints, AppError> {
-    let service = Arc::clone(&service);
-    blocking(move || service.vendor_hints(online)).await?
-}
-
-/// Opens the vendor page behind a hint id from the last `vendor_hints` result, in the user's
-/// browser and without admin rights.
-#[tauri::command]
-#[specta::specta]
-pub async fn open_vendor_link(service: State<'_, Arc<UpdatesService>>, hint_id: String) -> Result<(), AppError> {
-    let service = Arc::clone(&service);
-    let elevated = elevation::is_elevated();
-    blocking(move || service.open_vendor_link(&hint_id, elevated)).await?
 }
 
 #[tauri::command]
