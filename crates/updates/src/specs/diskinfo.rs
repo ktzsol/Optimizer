@@ -5,11 +5,16 @@
 //! use handles opened with desired access 0 (or GENERIC_READ for the existing NVMe fallback). The only
 //! read/write disk handle is the elevated SATA fallback (`ata_read`), which sends one of three whitelisted
 //! read commands and nothing else. Parsers work on raw little-endian bytes and never panic.
+//!
+//! `live` is the polling-friendly NVMe health read: it finds the NVMe drives with the `StorageDeviceProperty` query only
+//! (the descriptor's first 40 bytes; the vendor / serial strings behind them are never requested) and then reads only
+//! the SMART / Health log page of each. Never SMART / ATA commands, never WMI.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_types::{DiskInfo, DiskVolume, NvmeHealthLog, NvmeTempSensor, SmartAttribute, SmartStatus};
+use core_types::{DiskInfo, DiskLive, DiskVolume, NvmeHealthLog, NvmeTempSensor, SmartAttribute, SmartStatus};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Device_ID_Size, CM_Get_Device_IDW, CM_Get_DevNode_PropertyW, CM_Get_Parent, CR_SUCCESS, DIGCF_DEVICEINTERFACE,
     DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiDestroyDeviceInfoList,
@@ -24,7 +29,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
     AtaDataTypeIdentify, GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
-    PropertyStandardQuery, ProtocolTypeAta, SMART_RCV_DRIVE_DATA, StorageAccessAlignmentProperty,
+    PropertyStandardQuery, ProtocolTypeAta, SMART_RCV_DRIVE_DATA, StorageAccessAlignmentProperty, StorageDeviceProperty,
     StorageDeviceProtocolSpecificProperty, StorageDeviceTemperatureProperty, StorageDeviceTrimProperty,
     StorageDeviceWriteCacheProperty,
 };
@@ -44,6 +49,21 @@ const SMART_WMI_BUDGET: Duration = Duration::from_secs(5);
 /// Keys for `nvme::run_bounded_with` that stand in for a disk number (real numbers are small).
 const KEY_DEVICE_MAP: u32 = u32::MAX - 100;
 const KEY_VOLUMES: u32 = u32::MAX - 101;
+/// The NVMe enumeration of `live`.
+const KEY_LIVE_ENUM: u32 = u32::MAX - 102;
+/// Keys of the per-disk health reads of `live`: `LIVE_KEY_BASE + disk number`, a range of their own so a live read never
+/// collides with the `disk_info` / `disk_health` probe of the same disk (which uses the plain disk number).
+const LIVE_KEY_BASE: u32 = u32::MAX - 1000;
+/// Longest wait for one disk's live health read.
+const LIVE_TIMEOUT: Duration = Duration::from_secs(1);
+/// The NVMe drive list of `live` is read again after this long (or sooner when a listed drive no longer opens).
+const LIVE_ENUM_EVERY: Duration = Duration::from_secs(300);
+/// `\\.\PhysicalDrive0..MAX_LIVE_DISKS` are tried for the NVMe list.
+const MAX_LIVE_DISKS: u32 = 32;
+/// `STORAGE_BUS_TYPE::BusTypeNvme`.
+const BUS_TYPE_NVME: u32 = 17;
+/// Bytes of `STORAGE_DEVICE_DESCRIPTOR` up to and including `BusType` (u32 at offset 28).
+const DESCRIPTOR_BUS_END: usize = 32;
 
 /// DEVPKEY_PciDevice_* property set (pciprop.h).
 const PCI_DEVICE_PROPS: GUID = GUID::from_u128(0x3ab22e31_8264_4b4e_9af5_a8d2d8e33e62);
@@ -104,6 +124,16 @@ pub(crate) fn parse_health_log(buf: &[u8]) -> Option<NvmeHealthLog> {
         thermal_time_1_s: u32_at(buf, 224)?,
         thermal_time_2_s: u32_at(buf, 228)?,
     })
+}
+
+/// `STORAGE_DEVICE_DESCRIPTOR.BusType`: Version 0, Size 4, DeviceType 8, DeviceTypeModifier 9, RemovableMedia 10,
+/// CommandQueueing 11, Vendor / Product / Revision / Serial offsets 12 / 16 / 20 / 24, BusType (u32) 28
+/// (winioctl.h; the `windows` crate struct has the same order). `None` for fewer than 32 bytes.
+pub(crate) fn descriptor_bus_type(buf: &[u8]) -> Option<u32> {
+    if buf.len() < DESCRIPTOR_BUS_END {
+        return None;
+    }
+    u32_at(buf, 28)
 }
 
 /// STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR: (logical, physical) bytes per sector; 0 -> `None`.
@@ -844,6 +874,114 @@ pub(super) fn collect() -> Result<Vec<DiskInfo>, String> {
     Ok(out)
 }
 
+/// NVMe drives found by a plain `StorageDeviceProperty` query on `\\.\PhysicalDrive0..32` (desired access 0). Only the
+/// first 40 bytes of the descriptor are requested, which leaves out the vendor, product and serial strings.
+fn enumerate_nvme() -> Vec<u32> {
+    (0..MAX_LIVE_DISKS)
+        .filter(|n| {
+            let Ok(h) = nvme::open(*n, 0) else { return false };
+            query_property(&h, StorageDeviceProperty.0, 40).and_then(|b| descriptor_bus_type(&b)) == Some(BUS_TYPE_NVME)
+        })
+        .collect()
+}
+
+/// The cached NVMe drive list with when it was read and whether a listed drive failed to open since.
+struct LiveDisks {
+    at: Instant,
+    disks: Vec<u32>,
+    stale: bool,
+}
+
+static LIVE_DISKS: Mutex<Option<LiveDisks>> = Mutex::new(None);
+
+fn live_disks() -> MutexGuard<'static, Option<LiveDisks>> {
+    LIVE_DISKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A listed drive whose health read failed (it opened, but the log did not come back) marks the list stale at most this
+/// often, so a drive that keeps failing does not make every poll enumerate again.
+const FAILED_RECHECK: Duration = Duration::from_secs(60);
+
+/// When a failed health read last marked the list stale. Kept apart from the list, which a re-enumeration replaces.
+static FAILED_MARK: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Pure. Whether a failed health read may mark the list stale now: it has not within `FAILED_RECHECK`.
+fn failed_mark_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= FAILED_RECHECK)
+}
+
+/// Pure. Whether the NVMe drive list has to be read again: none yet, marked stale, or older than `LIVE_ENUM_EVERY`.
+fn enum_due(cache: Option<(Instant, bool)>, now: Instant) -> bool {
+    cache.is_none_or(|(at, stale)| stale || now.saturating_duration_since(at) >= LIVE_ENUM_EVERY)
+}
+
+/// Pure. The bounded-worker key of the live health read of disk `n`.
+fn live_key(n: u32) -> u32 {
+    LIVE_KEY_BASE + n
+}
+
+/// The NVMe disk numbers. A timed-out, failed or already running enumeration falls back to the stale list, or to an
+/// empty one when there is none; the enumeration itself is bounded and its lock is not held while it runs.
+fn nvme_disks() -> Vec<u32> {
+    let (cache, listed) = {
+        let g = live_disks();
+        (g.as_ref().map(|c| (c.at, c.stale)), g.as_ref().map(|c| c.disks.clone()))
+    };
+    if !enum_due(cache, Instant::now()) {
+        return listed.unwrap_or_default();
+    }
+    match bounded(KEY_LIVE_ENUM, enumerate_nvme) {
+        Some(disks) => {
+            *live_disks() = Some(LiveDisks { at: Instant::now(), disks: disks.clone(), stale: false });
+            disks
+        }
+        None => listed.unwrap_or_default(),
+    }
+}
+
+/// Pure. One drive's live entry: the parsed log, or `None` for any failure (never zeros).
+fn disk_live_entry(disk_number: u32, outcome: Result<nvme::HealthRead, nvme::QueryError>) -> DiskLive {
+    let health = match outcome {
+        Ok(nvme::HealthRead::Payload(p)) => parse_health_log(&p),
+        Ok(nvme::HealthRead::Failed | nvme::HealthRead::Gone) | Err(_) => None,
+    };
+    DiskLive { disk_number, health }
+}
+
+/// Blocking; never panics, never fails. The SMART / Health log of every NVMe drive, ordered by disk number. Does not
+/// take the `disk_info` lock and uses its own bounded-worker keys, so a slow `disk_info` never stalls it.
+pub(super) fn live() -> Vec<DiskLive> {
+    let mut disks = nvme_disks();
+    disks.sort_unstable();
+    disks.dedup();
+    let (mut gone, mut failed) = (false, false);
+    let out = disks
+        .into_iter()
+        .map(|n| {
+            let outcome = nvme::run_bounded_with(live_key(n), LIVE_TIMEOUT, move || nvme::read_health_only(n));
+            gone |= matches!(outcome, Ok(nvme::HealthRead::Gone));
+            failed |= matches!(outcome, Ok(nvme::HealthRead::Failed));
+            disk_live_entry(n, outcome)
+        })
+        .collect();
+    let now = Instant::now();
+    if failed && !gone {
+        // Only a drive that opens but returns no log; rate-limited so a persistent failure is not re-enumerated every poll.
+        let mut mark = FAILED_MARK.lock().unwrap_or_else(PoisonError::into_inner);
+        if failed_mark_due(*mark, now) {
+            *mark = Some(now);
+        } else {
+            failed = false;
+        }
+    }
+    if (gone || failed)
+        && let Some(c) = live_disks().as_mut()
+    {
+        c.stale = true;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1190,5 +1328,137 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A 36-byte STORAGE_DEVICE_DESCRIPTOR prefix with the given bus type (the string offsets are never read).
+    fn descriptor(bus: u32) -> Vec<u8> {
+        let mut b = vec![0u8; 36];
+        b[0..4].copy_from_slice(&36u32.to_le_bytes()); // Version
+        b[4..8].copy_from_slice(&120u32.to_le_bytes()); // Size
+        b[8] = 0; // DeviceType
+        b[10] = 0; // RemovableMedia
+        b[12..16].copy_from_slice(&40u32.to_le_bytes()); // VendorIdOffset
+        b[16..20].copy_from_slice(&50u32.to_le_bytes()); // ProductIdOffset
+        b[24..28].copy_from_slice(&90u32.to_le_bytes()); // SerialNumberOffset
+        b[28..32].copy_from_slice(&bus.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn descriptor_bus_type_reads_offset_28() {
+        assert_eq!(descriptor_bus_type(&descriptor(17)), Some(17));
+        assert_eq!(descriptor_bus_type(&descriptor(11)), Some(11));
+        // Exactly 32 bytes are enough; the strings behind are not needed.
+        assert_eq!(descriptor_bus_type(&descriptor(17)[..32]), Some(17));
+        // The constant is the `windows` crate's BusTypeNvme.
+        assert_eq!(BUS_TYPE_NVME as i32, windows::Win32::Storage::FileSystem::BusTypeNvme.0);
+        // Header-only and short answers: no bus type.
+        assert_eq!(descriptor_bus_type(&descriptor(17)[..31]), None);
+        assert_eq!(descriptor_bus_type(&descriptor(17)[..8]), None);
+        assert_eq!(descriptor_bus_type(&[]), None);
+    }
+
+    #[test]
+    fn descriptor_layout_matches_the_windows_struct() {
+        use std::mem::offset_of;
+        use windows::Win32::System::Ioctl::STORAGE_DEVICE_DESCRIPTOR;
+        assert_eq!(offset_of!(STORAGE_DEVICE_DESCRIPTOR, BusType), 28);
+        assert_eq!(offset_of!(STORAGE_DEVICE_DESCRIPTOR, SerialNumberOffset), 24);
+        assert_eq!(offset_of!(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength), DESCRIPTOR_BUS_END);
+    }
+
+    #[test]
+    fn live_keys_have_a_range_of_their_own() {
+        let snapshot = [KEY_DEVICE_MAP, KEY_VOLUMES, KEY_LIVE_ENUM];
+        for n in 0..MAX_LIVE_DISKS {
+            let k = live_key(n);
+            assert_ne!(k, n);
+            assert!(!snapshot.contains(&k), "live key {k} collides");
+            // Clear of the keys the nvme tests and the real disk numbers use, and of the enumeration keys.
+            assert!(k < u32::MAX - 102 && k > 1_000_000, "live key {k} out of range");
+        }
+        assert_eq!(live_key(0), LIVE_KEY_BASE);
+        const { assert!(KEY_LIVE_ENUM != KEY_DEVICE_MAP && KEY_LIVE_ENUM != KEY_VOLUMES) };
+    }
+
+    #[test]
+    fn a_held_live_read_does_not_block_the_snapshot_probe_of_that_disk() {
+        let n = 29;
+        // The live key of disk 29 stays busy until the test releases it (no sleeping closure, no wall-clock margin).
+        let (release, hold) = std::sync::mpsc::channel::<()>();
+        let held = nvme::run_bounded_with(live_key(n), Duration::from_millis(30), move || {
+            let _ = hold.recv();
+        });
+        assert!(matches!(held, Err(nvme::QueryError::TimedOut)));
+        // Another live read of the same disk is skipped ...
+        assert!(matches!(nvme::run_bounded_with(live_key(n), Duration::from_millis(30), || 1), Err(nvme::QueryError::TimedOut)));
+        // ... but the snapshot key of that disk is free.
+        assert_eq!(nvme::run_bounded_with(n, Duration::from_secs(2), || 7).unwrap(), 7);
+        // Release the held read, then wait until its key is free again.
+        release.send(()).unwrap();
+        let start = Instant::now();
+        let mut result = None;
+        while start.elapsed() < Duration::from_secs(10) {
+            match nvme::run_bounded_with(live_key(n), Duration::from_secs(2), || 2) {
+                Ok(v) => {
+                    result = Some(v);
+                    break;
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        assert_eq!(result, Some(2));
+    }
+
+    #[test]
+    fn a_failing_drive_marks_the_list_stale_at_most_once_a_minute() {
+        let t0 = Instant::now();
+        assert!(failed_mark_due(None, t0));
+        assert!(!failed_mark_due(Some(t0), t0 + Duration::from_secs(5)));
+        assert!(!failed_mark_due(Some(t0), t0 + Duration::from_secs(59)));
+        assert!(failed_mark_due(Some(t0), t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_failed_live_read_is_none_never_zeros() {
+        let ok = disk_live_entry(3, Ok(nvme::HealthRead::Payload(health_buf())));
+        assert_eq!(ok.disk_number, 3);
+        assert_eq!(ok.health.as_ref().and_then(|h| h.composite_temp_c), Some(40));
+        for outcome in [
+            Err(nvme::QueryError::TimedOut),
+            Err(nvme::QueryError::AccessDenied),
+            Err(nvme::QueryError::Failed("probe panicked".to_owned())),
+            Ok(nvme::HealthRead::Failed),
+            Ok(nvme::HealthRead::Gone),
+            Ok(nvme::HealthRead::Payload(vec![0; 100])),
+            Ok(nvme::HealthRead::Payload(Vec::new())),
+        ] {
+            let e = disk_live_entry(5, outcome);
+            assert_eq!((e.disk_number, e.health), (5, None));
+        }
+    }
+
+    #[test]
+    fn the_nvme_list_is_read_again_when_due() {
+        let t0 = Instant::now();
+        assert!(enum_due(None, t0));
+        assert!(!enum_due(Some((t0, false)), t0 + Duration::from_secs(299)));
+        assert!(enum_due(Some((t0, false)), t0 + Duration::from_secs(300)));
+        // A listed drive that failed to open forces the next sample to look again.
+        assert!(enum_due(Some((t0, true)), t0 + Duration::from_secs(1)));
+    }
+
+    /// Live probe of `disk_live`'s enumeration on the real machine: the bus type of every PhysicalDrive.
+    #[test]
+    #[ignore = "reads the live machine"]
+    fn live_enumeration_probe() {
+        for n in 0..MAX_LIVE_DISKS {
+            let Ok(h) = nvme::open(n, 0) else { continue };
+            for len in [40usize, 64, 1024] {
+                let b = query_property(&h, StorageDeviceProperty.0, len);
+                println!("PhysicalDrive{n}: out_len={len} returned={:?} bus={:?}", b.as_ref().map(Vec::len), b.as_deref().and_then(descriptor_bus_type));
+            }
+        }
+        println!("enumerate_nvme = {:?}", enumerate_nvme());
     }
 }

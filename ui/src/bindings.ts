@@ -117,6 +117,27 @@ export const commands = {
 	 *  driver doesn't report it. Call when the GPU view opens or refreshes, not on a timer. Read-only.
 	 */
 	gpuDetails: () => __TAURI_INVOKE<GpuSensors[]>("gpu_details"),
+	/**
+	 *  Live: poll no faster than every 1000 ms while the view is visible. The runtime-varying CPU readings (per-core clock,
+	 *  activity, temperature, power and voltage, per-CCD temperatures, AMD SMU current values and rails); the static ones
+	 *  stay in `cpu_details`. Read-only.
+	 */
+	cpuLive: () => __TAURI_INVOKE<CpuLive>("cpu_live"),
+	/**
+	 *  Live: poll no faster than every 2000 ms while the view is visible. The DDR5 module temperatures; the slot list stays
+	 *  in `memory_details`. Read-only.
+	 */
+	memoryLive: () => __TAURI_INVOKE<MemoryLive>("memory_live"),
+	/**
+	 *  Live: poll no faster than every 1000 ms while the view is visible. Temperature, hot-spot, board power, fan speed and
+	 *  core voltage of every hardware GPU, same order and identity as `gpu_details`. Read-only.
+	 */
+	gpuLive: () => __TAURI_INVOKE<GpuLive[]>("gpu_live"),
+	/**
+	 *  Live: poll no faster than every 5000 ms while the view is visible. The NVMe SMART / Health log of every NVMe drive
+	 *  (temperatures and counters), joined to `disk_info` by `diskNumber`; SATA drives stay in `disk_info`. Read-only.
+	 */
+	diskLive: () => __TAURI_INVOKE<DiskLive[]>("disk_live"),
 	/**  USB host controllers, hubs, ports (including empty ones) and attached devices. Read-only. */
 	usbTopology: () => __TAURI_INVOKE<UsbTopology>("usb_topology"),
 	/**  Network adapters, addresses, link speed, counters and Wi-Fi link. Read-only; sends no traffic. */
@@ -455,6 +476,19 @@ export type CpuDetails = {
 	intelLimits: IntelPowerLimits | null,
 };
 
+/**
+ *  Runtime-varying CPU readings for repeated polling. Static values (microcode, limits, FCLK/UCLK/MCLK,
+ *  PM table version, Intel power limits) stay in `CpuDetails`. All measured rail voltages are live.
+ */
+export type CpuLive = {
+	sensorStatus: SensorAccess,
+	/**  Same type and semantics as `CpuDetails.cores`. */
+	cores: CoreReading[],
+	ccdTemps: CcdTemp[],
+	/**  AMD, documented power-management table versions only. */
+	smu: SmuLive | null,
+};
+
 export type CpuSpecs = {
 	name: string | null,
 	/**  "AMD", "Intel" or the raw vendor id. */
@@ -607,6 +641,16 @@ export type DiskInfo = {
 	smartAttributes: SmartAttribute[],
 };
 
+/**
+ *  Live NVMe health of one drive, joined to `DiskInfo` by `disk_number`. NVMe drives only (SATA stays a snapshot:
+ *  its temperature read goes through SMART, which can spin up a sleeping HDD). `health` is `None` when this sample
+ *  could not read the log.
+ */
+export type DiskLive = {
+	diskNumber: number,
+	health: NvmeHealthLog | null,
+};
+
 export type DiskSpecs = {
 	model: string | null,
 	sizeBytes: number | null,
@@ -706,6 +750,24 @@ export type ExtensionStat = {
 	ext: string,
 	bytes: number,
 	files: number,
+};
+
+/**
+ *  Runtime-varying readings of one hardware GPU: same order and identity as `gpu_details`.
+ *  Every value is `None` when the driver or the vendor library doesn't report it, never 0 for "unknown".
+ */
+export type GpuLive = {
+	vendorId: number | null,
+	deviceId: number | null,
+	pciBus: number | null,
+	pciDevice: number | null,
+	pciFunction: number | null,
+	tempC: number | null,
+	hotspotC: number | null,
+	powerW: number | null,
+	fanRpm: number | null,
+	fanPct: number | null,
+	voltageMv: number | null,
 };
 
 /**
@@ -1013,6 +1075,12 @@ export type MemoryDetails = {
 	/**  Every memory slot the firmware describes, in table order, empty ones included. */
 	slots: MemorySlot[],
 	/**  Whether the DDR5 module temperature sensors could be read. */
+	sensorStatus: SensorAccess,
+	moduleTemps: ModuleTemp[],
+};
+
+/**  Runtime-varying memory readings for repeated polling: the DDR5 module temperatures. */
+export type MemoryLive = {
 	sensorStatus: SensorAccess,
 	moduleTemps: ModuleTemp[],
 };
@@ -1518,6 +1586,25 @@ export type SmartAttribute = {
 export type SmartStatus = "ok" | "needsAdmin" | "notReported" | 
 /**  NVMe and other buses: no ATA SMART table. */
 "notApplicable" | "failed";
+
+/**  The live subset of `SmuReadings`: current values and measured rails, none of the limits or clocks. */
+export type SmuLive = {
+	pptW: number | null,
+	tdcA: number | null,
+	edcA: number | null,
+	thmC: number | null,
+	socPowerW: number | null,
+	vddVidV: number | null,
+	vddcrVddV: number | null,
+	vddcrSocV: number | null,
+	vddMiscV: number | null,
+	cldoVddpV: number | null,
+	vddgIodV: number | null,
+	vddgCcdV: number | null,
+	iodHotspotC: number | null,
+	/**  Core-complex L3 temperatures (only the ones that report), CCD 1 first. */
+	ccdL3TempsC: (number | null)[],
+};
 
 /**  AMD SMU power-management table readings. Non-finite or implausible values are `None`. */
 export type SmuReadings = {

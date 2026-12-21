@@ -25,6 +25,6 @@ pub mod signature;
 pub mod monitor;
 
 #[cfg(windows)]
-pub use gpu_details::gpu_details;
+pub use gpu_details::{gpu_details, gpu_live};
 #[cfg(windows)]
 pub use monitor::ProcessMonitor;

@@ -8,7 +8,7 @@ use core_types::{
     AnswerFileOptions, AnswerFileWritten, AppError, BulkToggleResult, AppSettings, CpuTopology, InstallDrive, LocaleChoice, OwnInstaller, InterruptChange, InterruptInventory, InterruptPlan, InterruptRunResult, NetworkStatus, EthernetSettings, CleanupCategoryInfo, CleanupPlan, CleanupProgress, DefragStatus, DriveInfo, HardwareInventory,
     JournalEntry, NodeChildren, PingResponse, ProcessInfo, SystemLoad, RecycleOutcome, RevealTarget,
     ScanProgress, ScanSummary, ServiceAction, ServiceInfo, ServicesList, StartTypeChoice, StartupEntry, StartupScan, TweakChange, TweakList, TweakPlan, TweakRunResult,
-    CpuDetails, DiskDetail, DiskInfo, DramTimings, GpuSensors, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, PresetPlan, SetupOverview, SystemSpecs, UsbDeviceDetails, UsbTopology,
+    CpuDetails, CpuLive, DiskDetail, DiskInfo, DiskLive, DramTimings, GpuLive, GpuSensors, LegalDoc, McpActivityEntry, McpStatus, MemoryDetails, MemoryLive, PresetPlan, SetupOverview, SystemSpecs, UsbDeviceDetails, UsbTopology,
 };
 use interrupts::{InterruptsContext, InterruptsService};
 use startup::StartupService;
@@ -390,6 +390,40 @@ pub async fn memory_details() -> Result<MemoryDetails, AppError> {
 #[specta::specta]
 pub async fn gpu_details() -> Result<Vec<GpuSensors>, AppError> {
     blocking(sysinfo_proc::gpu_details).await
+}
+
+/// Live: poll no faster than every 1000 ms while the view is visible. The runtime-varying CPU readings (per-core clock,
+/// activity, temperature, power and voltage, per-CCD temperatures, AMD SMU current values and rails); the static ones
+/// stay in `cpu_details`. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn cpu_live(monitor: State<'_, Arc<ProcessMonitor>>) -> Result<CpuLive, AppError> {
+    let usage: Vec<f32> = monitor.load().cpu_thread_history.last().cloned().unwrap_or_default();
+    blocking(move || updates::specs::cpu_live(&usage)).await
+}
+
+/// Live: poll no faster than every 2000 ms while the view is visible. The DDR5 module temperatures; the slot list stays
+/// in `memory_details`. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn memory_live() -> Result<MemoryLive, AppError> {
+    blocking(updates::specs::memory_live).await
+}
+
+/// Live: poll no faster than every 1000 ms while the view is visible. Temperature, hot-spot, board power, fan speed and
+/// core voltage of every hardware GPU, same order and identity as `gpu_details`. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn gpu_live() -> Result<Vec<GpuLive>, AppError> {
+    blocking(sysinfo_proc::gpu_live).await
+}
+
+/// Live: poll no faster than every 5000 ms while the view is visible. The NVMe SMART / Health log of every NVMe drive
+/// (temperatures and counters), joined to `disk_info` by `diskNumber`; SATA drives stay in `disk_info`. Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn disk_live() -> Result<Vec<DiskLive>, AppError> {
+    blocking(updates::specs::disk_live).await
 }
 
 /// L3 (CCD) groups and per-core CPU masks of processor group 0. Read-only.
