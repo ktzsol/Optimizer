@@ -246,11 +246,12 @@ fn smart_name(id: u8) -> Option<&'static str> {
 pub(crate) fn parse_smart(data: &[u8; 512], thresholds: Option<&[u8; 512]>) -> Vec<SmartAttribute> {
     let threshold_of = |id: u8| {
         thresholds.and_then(|t| {
-            t[2..2 + 30 * 12].chunks_exact(12).find(|e| e[0] == id).map(|e| e[1])
+            t[2..2 + 30 * 12].as_chunks::<12>().0.iter().find(|e| e[0] == id).map(|e| e[1])
         })
     };
     data[2..2 + 30 * 12]
-        .chunks_exact(12)
+        .as_chunks::<12>().0
+        .iter()
         .filter(|e| e[0] != 0)
         .map(|e| {
             let flags = u16::from_le_bytes([e[1], e[2]]);
@@ -492,7 +493,7 @@ fn device_map() -> HashMap<u32, DevNode> {
         let Some(path_bytes) = bytes.get(std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath)..) else {
             continue;
         };
-        let mut path: Vec<u16> = path_bytes.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).take_while(|&c| c != 0).collect();
+        let mut path: Vec<u16> = path_bytes.as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p)).take_while(|&c| c != 0).collect();
         if path.is_empty() {
             continue;
         }

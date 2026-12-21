@@ -1,6 +1,8 @@
 ; Keeps a copy of this installer next to the app, so the app can put it on a Windows install USB.
 ; Also installs the PawnIO driver (CPU temperature, memory timings): the app downloads the pinned,
 ; hash-checked setup when run with --install-pawnio. Any failure only logs a line; it never fails the install.
+; Tauri's template leaves the setup exe's company name blank, so name the publisher here.
+VIAddVersionKey "CompanyName" "ktzsol"
 !macro NSIS_HOOK_POSTINSTALL
   CopyFiles /SILENT "$EXEPATH" "$INSTDIR\Optimizer-setup.exe"
   DetailPrint "Installing the PawnIO driver (used for CPU temperature and memory timings)..."

@@ -4,14 +4,37 @@ All notable changes to Optimizer are documented here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
 ### Added
 
-- Services page: list every Windows service, search and sort it, and start, stop, restart or change its startup type from the right-click menu.
-- Tweaks: three new tweaks in the Advanced setup preset only: Disable the BitLocker service (`BDESVC`), Set the Print Spooler to manual start, and Turn off automatic setup of network devices. A fourth, Disable the location service (`lfsvc`), is in no preset. Each says what stops working, and undoing a tweak that returns a service to an automatic start also starts it again.
+- Services page (System → Services): list every Windows service, search, sort and filter it, and start, stop, restart or change its startup type from the right-click menu. Services Windows needs can't be changed, a startup type that an applied tweak manages can't either, and the page says why.
+- Overview hardware tabs: one tab each for the processor, graphics card, memory, every drive, every connected network adapter and the motherboard, with current figures, 60-second charts and the full specifications. "Copy as text" is still there.
+- Hardware sensors, read-only: per-core clock, temperature, power and voltage, processor power limits, graphics card temperature, power, fan and voltage, memory module temperatures and slots, and the full health data of each drive (NVMe health log or SMART attributes). Figures that change while the PC runs update live while their tab is open. A value your hardware doesn't report is left out or shown as not reported, never as 0.
+- Local MCP server for AI agents, off by default (Settings → AI agents (MCP)): an agent you run on this PC can read what Optimizer shows and, only if you turn on a second switch, make the same changes the app makes. It listens on this PC only (`127.0.0.1`), only while Optimizer is open, and needs a token. The latest changes agents made are listed in Settings. Security settings and the refresh rate can only be changed in the app. See the README for how to connect an agent.
+- Tweaks: three new tweaks in the Advanced preset only: Disable the BitLocker service (`BDESVC`), Set the Print Spooler to manual start, and Turn off automatic setup of network devices. A fourth, Disable the location service (`lfsvc`), is in no preset. Each says what stops working, and undoing a tweak that returns a service to an automatic start also starts it again.
+- Drivers page (System → Drivers): every installed driver with search, sorting and a filter by device class.
+- Right-click menus on the rows and cards of Services, Startup, USB, Interrupts, Storage, Tweaks, Security and Setup, with the actions they already offer.
+
+### Changed
+
+- New look and navigation: tabs along the top (Overview, System, Storage, Network, Tweaks, Security, Setup, Settings) replace the Home tiles. Every page was rebuilt on one shared design, and no page scrolls sideways any more.
+- System is now a hub for Processes, Services, Startup, Drivers, USB and Interrupts. The hardware details that were on the old System page are in the Overview hardware tabs.
+- Storage has two sub-tabs: Drives (drive list, space map and Defragment) and Cleanup. A running scan or cleanup keeps going when you switch tabs.
+- Drive health is shown as a percentage left (for example "Health 98%") instead of the percentage used.
+- Setup now holds Windows activation and the install USB only.
+- The app no longer contacts NVIDIA. The only hosts it can contact itself are GitHub's, for the PawnIO driver (see PRIVACY.md).
+
+### Removed
+
+- Updates page, including the Windows Update check and the vendor and NVIDIA driver checks. Its driver list is now the Drivers page. Use Windows Update in Windows Settings instead.
+- Setup: the steps for updates, chipset drivers, tool downloads, tweak presets, interrupts and restart. Presets are on the Tweaks page and interrupts under System.
+- Overview: the per-thread usage and peak tables. The thread grid and heatmap stay.
 
 ### Fixed
 
 - Tweaks: both setup presets now disable Windows Health and Optimized Experiences (`whesvc`), which stayed enabled before. Service tweaks now check that Windows took the change, and a service a tweak disables is stopped right away; undoing the tweak starts it again.
+- Installer: the setup file's properties now name the publisher, ktzsol.
 
 ## [0.8.3] - 2026-12-15
 
