@@ -2128,6 +2128,20 @@ td .button.small + .button.small {
   font-weight: 600;
 }
 
+/* A group title with a note beside it (the "Read at" time of a group that is not live); wraps under the title when it must. */
+.hw-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-4);
+  min-width: 0;
+  margin: 0 0 var(--sp-4);
+}
+
+.hw-group-head .hw-group-title {
+  margin: 0;
+}
+
 /* Titled groups of tiles or small tables, side by side where each gets room. */
 .hw-groups {
   display: grid;
@@ -2224,6 +2238,7 @@ td .button.small + .button.small {
 /* Break only when a word does not fit: "anywhere" would let the table squeeze a short value such as "Single" into two lines. */
 .hw-table td {
   overflow-wrap: break-word;
+  font-variant-numeric: tabular-nums;
 }
 
 @container (max-width: 760px) {

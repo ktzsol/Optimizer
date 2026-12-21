@@ -286,8 +286,11 @@ assert.deepEqual(intel, [
       { label: "Long-term limit (PL1)", value: "125.0 W", note: "enabled · 28 s window" },
       { label: "Limits locked", value: "No" },
     ],
+    snapshot: true,
   },
 ]);
+// Only the fixed-at-runtime groups carry the snapshot flag: Clocks, and the limit tiles of a processor without SMU readings.
+assert.deepEqual(g1.map((g) => g.snapshot === true), [false, false, true, false]);
 
 const coreOf = (core: number, over: Partial<CpuDetails["cores"][number]> = {}): CpuDetails["cores"][number] => ({
   core, logicalCpus: [core * 2, core * 2 + 1], clockMhz: 4500, effectiveClockMhz: null, activePct: 12.4, tempC: null, powerW: null, voltageV: null, ...over,

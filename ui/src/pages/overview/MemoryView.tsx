@@ -5,7 +5,7 @@ import { formatUsedOf, gdmCmdText, percentOf, timingsText, usageText } from "../
 import { chunk, kvRows, moduleTable, type LoadSeries } from "../../lib/hardwareModel";
 import { moduleTempReadings, slotTable, type LiveRead } from "../../lib/hwDetailsModel";
 import { memorySummaryRows, rawRegisterLines, timingRows, timingsHeader, xmpReminder } from "../../lib/specsText";
-import { HwTable, HwView, PawnIoHelp, Readings, SensorNote, readStatus } from "./HwParts";
+import { HwTable, HwView, PawnIoHelp, Readings, SensorNote, liveStatus } from "./HwParts";
 
 const percent = (v: number) => `${Math.round(v)}%`;
 
@@ -94,13 +94,15 @@ type Props = {
   onRetryTimings: () => void;
   /** The on-demand memory readings (slots, module temperatures). */
   details: LiveRead<MemoryDetails>;
+  /** "Live" / "Read at …" of the live sample laid over `details`; null before the first one. */
+  liveText: string | null;
 };
 
-function ModuleTemps({ details }: { details: LiveRead<MemoryDetails> }) {
+function ModuleTemps({ details, liveText }: { details: LiveRead<MemoryDetails>; liveText: string | null }) {
   const d = details.data;
   const temps = d === null ? [] : moduleTempReadings(d.moduleTemps);
   return (
-    <Card title="Module temperatures" status={readStatus(details)} headingLevel={3} data-card="memory-temps">
+    <Card title="Module temperatures" status={liveStatus(details, details.data?.sensorStatus === "ok" ? liveText : null)} headingLevel={3} data-card="memory-temps">
       {details.error !== null ? (
         <Notice tone="error" role="alert">
           {details.error}
@@ -131,7 +133,7 @@ function Slots({ details }: { details: LiveRead<MemoryDetails> }) {
   );
 }
 
-export default function MemoryView({ specs, load, series, timings, timingsError, onRetryTimings, details }: Props): JSX.Element {
+export default function MemoryView({ specs, load, series, timings, timingsError, onRetryTimings, details, liveText }: Props): JSX.Element {
   const pct = load === null ? null : percentOf(load.memoryUsedBytes, load.memoryTotalBytes);
   const mem = specs?.memory;
   const speed = mem?.configuredSpeedMts ?? mem?.ratedSpeedMts ?? null;
@@ -154,7 +156,7 @@ export default function MemoryView({ specs, load, series, timings, timingsError,
     <HwView
       now={<Readings items={now} />}
       charts={<LineChart label="Memory usage" series={series.mem} max={100} format={percent} />}
-      sensors={<ModuleTemps details={details} />}
+      sensors={<ModuleTemps details={details} liveText={liveText} />}
       info={
         <>
           <Card title="Installed" headingLevel={3}>

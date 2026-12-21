@@ -38,6 +38,8 @@ type Props = {
   health: LiveRead<DiskDetail[]>;
   /** The device information request (all disks). */
   infos: LiveRead<DiskInfo[]>;
+  /** "Live" / "Read at …" of the live NVMe log laid over `info`; null before the first one (and for drives that are not polled). */
+  liveText: string | null;
 };
 
 /** The note shown instead of the overview tiles when no source has any health data. */
@@ -149,7 +151,7 @@ function SmartAttributes({ info, infos }: { info: DiskInfo | null; infos: LiveRe
   );
 }
 
-export default function DiskView({ disk, detail, info, health, infos }: Props): JSX.Element {
+export default function DiskView({ disk, detail, info, health, infos, liveText }: Props): JSX.Element {
   const healthPending = isPending(health);
   const infoPending = isPending(infos);
   const healthData = detail?.health ?? null;
@@ -157,7 +159,7 @@ export default function DiskView({ disk, detail, info, health, infos }: Props): 
   const wear = healthData?.source === "nvme" || disk?.mediaType === "SSD" || disk?.mediaType === "SCM";
   const overview = diskOverview(info, healthData, { wear });
   const viaInfo = info !== null && (info.nvmeLog !== null || info.smartAttributes.length > 0);
-  const readAt = readAtText(viaInfo ? infos.at : health.at);
+  const readAt = liveText ?? readAtText(viaInfo ? infos.at : health.at);
   const status =
     overview.source === null ? undefined : <span className="hw-status">{[overview.source, readAt].filter((x): x is string => x !== null).join(" · ")}</span>;
   const note = overview.empty && !healthPending && !infoPending ? emptyNote(detail, info, health.data !== null) : null;

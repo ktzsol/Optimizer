@@ -17,9 +17,9 @@ import {
 } from "../../lib/dashboardModel";
 import { chunk, kvRows, type LoadSeries } from "../../lib/hardwareModel";
 import { niceMax } from "../../lib/history";
-import { coreTable, smuGroups, type LiveRead } from "../../lib/hwDetailsModel";
+import { coreTable, readAtText, smuGroups, type LiveRead } from "../../lib/hwDetailsModel";
 import { cpuRows, hex } from "../../lib/specsText";
-import { HwTable, HwView, Readings, SensorNote, readStatus } from "./HwParts";
+import { HwTable, HwView, Readings, SensorNote, liveStatus } from "./HwParts";
 
 const percent = (v: number) => `${Math.round(v)}%`;
 const celsius = (v: number) => `${Math.round(v)} °C`;
@@ -117,13 +117,15 @@ type Props = {
   elevated: boolean | null;
   /** The on-demand processor readings (microcode, internal sensors, per-core table). */
   details: LiveRead<CpuDetails>;
+  /** "Live" / "Read at …" of the live sample laid over `details`; null before the first one. */
+  liveText: string | null;
 };
 
-function InternalSensors({ details }: { details: LiveRead<CpuDetails> }) {
+function InternalSensors({ details, liveText }: { details: LiveRead<CpuDetails>; liveText: string | null }) {
   const d = details.data;
   const groups = d === null ? [] : smuGroups(d);
   return (
-    <Card title="Internal sensors" status={readStatus(details)} headingLevel={3} data-card="cpu-sensors">
+    <Card title="Internal sensors" status={liveStatus(details, details.data?.sensorStatus === "ok" ? liveText : null)} headingLevel={3} data-card="cpu-sensors">
       {details.error !== null ? (
         <Notice tone="error" role="alert">
           {details.error}
@@ -134,7 +136,14 @@ function InternalSensors({ details }: { details: LiveRead<CpuDetails> }) {
             <div className="hw-groups">
               {groups.map((g) => (
                 <div key={g.title}>
-                  <h4 className="hw-group-title">{g.title}</h4>
+                  {g.snapshot === true && liveText !== null ? (
+                    <div className="hw-group-head">
+                      <h4 className="hw-group-title">{g.title}</h4>
+                      <span className="hw-status">{readAtText(details.at)}</span>
+                    </div>
+                  ) : (
+                    <h4 className="hw-group-title">{g.title}</h4>
+                  )}
                   <Readings items={g.items} />
                 </div>
               ))}
@@ -148,18 +157,18 @@ function InternalSensors({ details }: { details: LiveRead<CpuDetails> }) {
   );
 }
 
-function Cores({ details }: { details: LiveRead<CpuDetails> }) {
+function Cores({ details, liveText }: { details: LiveRead<CpuDetails>; liveText: string | null }) {
   if (details.error !== null) return null;
   const d = details.data;
   const table = d === null ? null : coreTable(d);
   return (
-    <Card title="Cores" status={readStatus(details)} headingLevel={3} data-card="cpu-cores">
+    <Card title="Cores" status={liveStatus(details, liveText)} headingLevel={3} data-card="cpu-cores">
       {table === null ? null : table.rows.length === 0 ? <p className="muted">No core readings.</p> : <HwTable columns={table.columns} rows={table.rows} />}
     </Card>
   );
 }
 
-export default function CpuView({ specs, load, topology, topologySettled, series, elevated, details }: Props): JSX.Element {
+export default function CpuView({ specs, load, topology, topologySettled, series, elevated, details, liveText }: Props): JSX.Element {
   const processor =
     specs === null
       ? null
@@ -198,8 +207,8 @@ export default function CpuView({ specs, load, topology, topologySettled, series
               <ThreadHistory history={load?.cpuThreadHistory ?? []} />
             </div>
           </Card>
-          <InternalSensors details={details} />
-          <Cores details={details} />
+          <InternalSensors details={details} liveText={liveText} />
+          <Cores details={details} liveText={liveText} />
         </>
       }
       info={

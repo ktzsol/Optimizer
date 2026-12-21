@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode
 import {
   commands,
   type CpuDetails,
+  type CpuLive,
   type CpuTopology,
   type DiskDetail,
   type DiskInfo,
   type DramTimings,
+  type GpuLive,
   type GpuSensors,
   type JournalEntry,
   type MemoryDetails,
+  type MemoryLive,
   type SystemLoad,
   type SystemSpecs,
   type TweakList,
@@ -17,6 +20,24 @@ import { Button, Card, Chip, Notice, PageHeader, Section } from "../components/u
 import { describeError } from "../lib/errors";
 import { formatStart } from "../lib/format";
 import { infoForDisk, type LiveRead } from "../lib/hwDetailsModel";
+import {
+  LIVE_INTERVAL_MS,
+  applyDiskRejected,
+  applyDiskSample,
+  applyRejected,
+  applySample,
+  applyStatusSample,
+  emptyLive,
+  isNvmeDisk,
+  liveStatusText,
+  memoryPollStops,
+  mergeCpu,
+  mergeDisk,
+  mergeGpus,
+  mergeMemory,
+  type DiskLiveMap,
+  type LiveState,
+} from "../lib/hwLiveModel";
 import { formatSpecsText } from "../lib/specsText";
 import { useLatestRequest } from "../lib/useLatestRequest";
 import { usePoll } from "../lib/usePoll";
@@ -159,7 +180,8 @@ export default function Dashboard({ active, elevated }: Props) {
   const [specs, reloadSpecs] = useSource<SystemSpecs>(() => commands.systemSpecs());
   const [topology, reloadTopology] = useSource<CpuTopology>(() => commands.cpuTopology());
   const [disks, reloadDisks] = useSource<DiskDetail[]>(() => commands.diskHealth());
-  // On-demand hardware readings: requested when their tab opens and on Refresh, never on a timer.
+  // Snapshot hardware readings (limits, identity, slots, SATA SMART): requested when their tab opens, when the page is re-opened and on Refresh, never on a timer.
+  // The figures that change at runtime come from the four `*Live` commands below, polled only while their tab is visible.
   const [cpuDetails, reloadCpuDetails] = useSource<CpuDetails>(() => commands.cpuDetails());
   const [gpuDetails, reloadGpuDetails] = useSource<GpuSensors[]>(() => commands.gpuDetails());
   const [memoryDetails, reloadMemoryDetails] = useSource<MemoryDetails>(() => commands.memoryDetails());
@@ -256,6 +278,71 @@ export default function Dashboard({ active, elevated }: Props) {
     askedKinds.current.add(kind);
   }, [active, kind, reloadCpuDetails, reloadGpuDetails, reloadMemoryDetails, reloadDiskInfos]);
 
+  // Live sensor figures of the visible hardware tab, laid over the snapshots above. They start over whenever the tab or the page is left,
+  // so an old sample is never shown over a fresh snapshot; a reply that arrives after leaving is dropped by the generation check.
+  // Refresh does not reset them (the figures would jump back to the older snapshot for a moment).
+  const [cpuLive, setCpuLive] = useState<LiveState<CpuLive>>(emptyLive);
+  const [gpuLive, setGpuLive] = useState<LiveState<GpuLive[]>>(emptyLive);
+  const [memoryLive, setMemoryLive] = useState<LiveState<MemoryLive>>(emptyLive);
+  const [diskLive, setDiskLive] = useState<DiskLiveMap>(() => new Map());
+  const liveGen = useRef(0);
+  useEffect(() => {
+    liveGen.current += 1;
+    setCpuLive(emptyLive());
+    setGpuLive(emptyLive());
+    setMemoryLive(emptyLive());
+    setDiskLive(new Map());
+  }, [active, kind]);
+
+  const diskList = specs.data?.disks ?? [];
+  const selectedInfo = kind === "disk" ? infoForDisk(diskInfos.data, diskList, selectedTab.index) : null;
+  const cpuPolling = active && kind === "cpu";
+  const gpuPolling = active && kind === "gpu";
+  const memoryPolling = active && kind === "memory" && !memoryPollStops(memoryLive.data?.sensorStatus ?? memoryDetails.data?.sensorStatus);
+  const diskPolling = active && kind === "disk" && isNvmeDisk(selectedInfo);
+  // `immediate: false`: the snapshot requested on tab open is the first frame, the first live call follows one interval later.
+  // usePoll chains timeouts, so a call never starts before the previous one returned. A tick must never reject (that would end the poll).
+  usePoll(
+    async () => {
+      const gen = liveGen.current;
+      const [r] = await Promise.allSettled([commands.cpuLive()]);
+      if (!mounted.current || gen !== liveGen.current) return;
+      const now = Date.now();
+      setCpuLive((prev) => (r.status === "fulfilled" ? applyStatusSample(prev, r.value, now) : applyRejected(prev, describeError(r.reason))));
+    },
+    { enabled: cpuPolling, intervalMs: LIVE_INTERVAL_MS.cpu, pauseWhenHidden: true, immediate: false },
+  );
+  usePoll(
+    async () => {
+      const gen = liveGen.current;
+      const [r] = await Promise.allSettled([commands.gpuLive()]);
+      if (!mounted.current || gen !== liveGen.current) return;
+      const now = Date.now();
+      setGpuLive((prev) => (r.status === "fulfilled" ? applySample(prev, r.value, now) : applyRejected(prev, describeError(r.reason))));
+    },
+    { enabled: gpuPolling, intervalMs: LIVE_INTERVAL_MS.gpu, pauseWhenHidden: true, immediate: false },
+  );
+  usePoll(
+    async () => {
+      const gen = liveGen.current;
+      const [r] = await Promise.allSettled([commands.memoryLive()]);
+      if (!mounted.current || gen !== liveGen.current) return;
+      const now = Date.now();
+      setMemoryLive((prev) => (r.status === "fulfilled" ? applyStatusSample(prev, r.value, now) : applyRejected(prev, describeError(r.reason))));
+    },
+    { enabled: memoryPolling, intervalMs: LIVE_INTERVAL_MS.memory, pauseWhenHidden: true, immediate: false },
+  );
+  usePoll(
+    async () => {
+      const gen = liveGen.current;
+      const [r] = await Promise.allSettled([commands.diskLive()]);
+      if (!mounted.current || gen !== liveGen.current) return;
+      const now = Date.now();
+      setDiskLive((prev) => (r.status === "fulfilled" ? applyDiskSample(prev, r.value, now) : applyDiskRejected(prev)));
+    },
+    { enabled: diskPolling, intervalMs: LIVE_INTERVAL_MS.disk, pauseWhenHidden: true, immediate: false },
+  );
+
   const busy = [specs, tweaks, cleanups, startup, tweakLog, interruptLog, disks, cpuDetails, gpuDetails, memoryDetails, diskInfos].some((x) => x.loading);
 
   function refresh() {
@@ -305,12 +392,21 @@ export default function Dashboard({ active, elevated }: Props) {
           topologySettled={topologySettled}
           series={loadSeries}
           elevated={elevated}
-          details={cpuDetails}
+          details={{ ...cpuDetails, data: mergeCpu(cpuDetails.data, cpuLive.data) }}
+          liveText={liveStatusText(cpuLive, cpuPolling)}
         />
       );
       break;
     case "gpu":
-      detail = <GpuView specs={specs.data} load={load.data} series={loadSeries} details={gpuDetails} />;
+      detail = (
+        <GpuView
+          specs={specs.data}
+          load={load.data}
+          series={loadSeries}
+          details={{ ...gpuDetails, data: mergeGpus(gpuDetails.data, gpuLive.data) }}
+          liveText={liveStatusText(gpuLive, gpuPolling)}
+        />
+      );
       break;
     case "memory":
       detail = (
@@ -321,19 +417,20 @@ export default function Dashboard({ active, elevated }: Props) {
           timings={timings}
           timingsError={timingsError}
           onRetryTimings={() => loadTimings(true)}
-          details={memoryDetails}
+          details={{ ...memoryDetails, data: mergeMemory(memoryDetails.data, memoryLive.data) }}
+          liveText={liveStatusText(memoryLive, memoryPolling)}
         />
       );
       break;
     case "disk": {
-      const list = specs.data?.disks ?? [];
       detail = (
         <DiskView
-          disk={list[selectedTab.index] ?? null}
-          detail={detailForDisk(disks.data, list, selectedTab.index)}
-          info={infoForDisk(diskInfos.data, list, selectedTab.index)}
+          disk={diskList[selectedTab.index] ?? null}
+          detail={detailForDisk(disks.data, diskList, selectedTab.index)}
+          info={mergeDisk(selectedInfo, diskLive)}
           health={disks}
           infos={diskInfos}
+          liveText={liveStatusText(selectedInfo?.diskNumber != null ? diskLive.get(selectedInfo.diskNumber) : null, diskPolling)}
         />
       );
       break;

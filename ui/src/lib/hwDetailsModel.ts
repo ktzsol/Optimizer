@@ -314,7 +314,7 @@ function intelLimitTile(label: string, w: number | null, enabled: boolean, windo
 }
 
 /** The internal-sensor tiles of the processor in titled groups; tiles without a value or limit and empty groups are dropped. */
-export function smuGroups(d: CpuDetails): { title: string; items: Reading[] }[] {
+export function smuGroups(d: CpuDetails): { title: string; items: Reading[]; snapshot?: true }[] {
   const s = d.smu;
   const il = d.intelLimits;
   const keep = (items: (Reading | null)[]): Reading[] => items.filter((x): x is Reading => x !== null);
@@ -352,10 +352,11 @@ export function smuGroups(d: CpuDetails): { title: string; items: Reading[] }[] 
     ...d.ccdTemps.map((c) => plainTile(`CCD ${c.ccd + 1}`, c.tempC, celsius)),
     ...(s ? s.ccdL3TempsC.map((t, i) => plainTile(`CCD ${i + 1} L3`, t, celsius)) : []),
   ]);
+  // `snapshot`: the tiles are fixed at runtime (clocks, Intel limits), so a live view keeps their "Read at" time next to the title.
   return [
-    { title: "Power and limits", items: power },
+    { title: "Power and limits", items: power, ...(s ? {} : { snapshot: true as const }) },
     { title: "Voltage", items: voltage },
-    { title: "Clocks", items: clocks },
+    { title: "Clocks", items: clocks, snapshot: true as const },
     { title: "Temperatures", items: temps },
   ].filter((g) => g.items.length > 0);
 }

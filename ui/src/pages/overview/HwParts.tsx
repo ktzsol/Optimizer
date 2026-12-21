@@ -66,6 +66,11 @@ export function readStatus(r: LiveRead<unknown>): ReactNode {
   return text === null ? undefined : <span className="hw-status">{text}</span>;
 }
 
+/** Status slot of a card whose figures may be live: `liveText` when there is one, else the snapshot's status. */
+export function liveStatus(details: LiveRead<unknown>, liveText: string | null): ReactNode {
+  return liveText === null ? readStatus(details) : <span className="hw-status">{liveText}</span>;
+}
+
 const has = (n: ReactNode): boolean => n !== undefined && n !== null && n !== false;
 
 /** The one layout of every hardware tab: live monitoring on top (now, charts, sensors), specification cards below. */

@@ -10,6 +10,8 @@
 //   &sensors=<SensorAccess>  forces the processor and memory sensor status of cpu_details / memory_details
 //              (ok | notElevated | pawnIoMissing | unsupported | busy | failed); every reading that needs it is null then,
 //              as for elevated=0 (which implies notElevated when sensors is not given)
+//   &live=<SensorAccess>  forces the sensorStatus of cpu_live / memory_live only (the snapshot handlers keep using sensors=/elevated=);
+//              default = the same status as the snapshot. A status other than ok gives a sample shaped like the non-ok snapshot
 //   &fast=<n>  timers of 1000 ms or more run n times faster (the app's 2 s polls), so a short `wait` step fills the charts;
 //              the harness's own waits stay real time
 // Steps: nav:<pageId, System sub-page id or Storage sub-page id (drives | cleanup)> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | wait:<ms> | emit:displayConfirm
@@ -29,14 +31,17 @@ import type {
   CleanupPreviewItem,
   CleanupProgress,
   CpuDetails,
+  CpuLive,
   CpuTopology,
   DefragStatus,
   DeviceDriver,
   DiskDetail,
   DiskInfo,
+  DiskLive,
   DramTimings,
   DriveInfo,
   EthernetSettings,
+  GpuLive,
   GpuSensors,
   HardwareInventory,
   InstallDrive,
@@ -50,6 +55,7 @@ import type {
   LocaleChoice,
   McpStatus,
   MemoryDetails,
+  MemoryLive,
   NetAdapter,
   NodeChildren,
   NetworkStatus,
@@ -101,6 +107,8 @@ const SENSORS_PARAM = params.get("sensors");
 const SENSOR_STATUSES: SensorAccess[] = ["ok", "notElevated", "pawnIoMissing", "unsupported", "busy", "failed"];
 /** Status of the processor and memory sensors: forced by &sensors=, else by the elevation. */
 const SENSOR_STATUS: SensorAccess = SENSOR_STATUSES.find((x) => x === SENSORS_PARAM) ?? (ELEVATED ? "ok" : "notElevated");
+/** Status of the live samples (cpu_live, memory_live): forced by &live=, else the snapshot's. */
+const LIVE_STATUS: SensorAccess = SENSOR_STATUSES.find((x) => x === params.get("live")) ?? SENSOR_STATUS;
 const FAST = Math.max(1, Number(params.get("fast")) || 1);
 
 // Timer acceleration lives here only: the real timers are kept for the harness's own waits, the app gets faster long timers.
@@ -527,6 +535,79 @@ function buildGpuDetails(): GpuSensors[] {
     { ...ids(amd), pciBus: 12, pciDevice: 0, pciFunction: 0, tempC: 48.5, hotspotC: 52, powerW: 12.6, fanRpm: null, fanPct: 0, voltageMv: 1250 },
     { ...ids(nvidia), pciBus: 1, pciDevice: 0, pciFunction: 0, tempC: 55.4, hotspotC: null, powerW: 148.3, fanRpm: 1320, fanPct: 38, voltageMv: null },
   ];
+}
+
+// The live samples: each call moves the figures a little, as a smooth function of that command's own call counter (no randomness).
+const wave = (n: number, period: number, phase = 0): number => Math.sin(((n + phase) / period) * 2 * Math.PI);
+const round1 = (v: number): number => Math.round(v * 10) / 10;
+const round3 = (v: number): number => Math.round(v * 1000) / 1000;
+
+/** `cpu_live`: the same 8 cores and CCD as `cpu_details`; for a status other than ok only clock and activity remain. */
+function buildCpuLive(n: number): CpuLive {
+  const full = LIVE_STATUS === "ok";
+  const nullIf = <T,>(v: T): T | null => (full ? v : null);
+  return {
+    sensorStatus: LIVE_STATUS,
+    cores: Array.from({ length: 8 }, (_, i) => ({
+      core: i,
+      logicalCpus: [2 * i, 2 * i + 1],
+      clockMhz: Math.round(4200 + ((i * 37) % 5) * 90 + 60 * wave(n, 9, i)),
+      effectiveClockMhz: nullIf(Math.round(3900 + ((i * 53) % 7) * 80 + 50 * wave(n, 7, i))),
+      activePct: Math.round((i < 4 ? 52 : 24) + (i % 3) * 7 + 12 * wave(n, 11, i * 2)),
+      tempC: nullIf(Math.round(54 + ((i * 5) % 9) + 2 * wave(n, 15, i))),
+      powerW: nullIf(round1(3.2 + (i % 4) * 1.1 + 0.6 * wave(n, 8, i))),
+      voltageV: nullIf(round3(1.05 + (i % 3) * 0.045 + 0.01 * wave(n, 13, i))),
+    })),
+    ccdTemps: full ? [{ ccd: 0, tempC: round1(57.5 + 2 * wave(n, 17)) }] : [],
+    smu: full
+      ? {
+          pptW: round1(71.3 + 6 * wave(n, 10)), tdcA: round1(38.2 + 3 * wave(n, 12, 2)), edcA: round1(61.7 + 5 * wave(n, 14, 4)),
+          thmC: round1(58.4 + 1.5 * wave(n, 16)), socPowerW: round1(12.6 + 0.8 * wave(n, 9, 3)),
+          vddVidV: 1.152, vddcrVddV: round3(1.128 + 0.012 * wave(n, 8)), vddcrSocV: 1.255, vddMiscV: 1.1, cldoVddpV: 0.8,
+          vddgIodV: 0.8, vddgCcdV: null, iodHotspotC: round1(51 + wave(n, 18)), ccdL3TempsC: [round1(54.2 + 1.5 * wave(n, 13, 5))],
+        }
+      : null,
+  };
+}
+
+/** `memory_live`: the two module temperature sensors of `memory_details`. */
+function buildMemoryLive(n: number): MemoryLive {
+  return {
+    sensorStatus: LIVE_STATUS,
+    moduleTemps: LIVE_STATUS === "ok"
+      ? [{ smbusAddress: 0x18, tempC: round1(41.25 + 1.5 * wave(n, 10)) }, { smbusAddress: 0x1a, tempC: round1(43 + 1.2 * wave(n, 12, 3)) }]
+      : [],
+  };
+}
+
+/** `gpu_live`: the same adapters in the same order as `gpu_details`; `[]` without a GPU. */
+function buildGpuLive(n: number): GpuLive[] {
+  return buildGpuDetails().map((g, i) => ({
+    vendorId: g.vendorId, deviceId: g.deviceId, pciBus: g.pciBus, pciDevice: g.pciDevice, pciFunction: g.pciFunction,
+    tempC: g.tempC === null ? null : round1(g.tempC + 2.5 * wave(n, 11, i * 3)),
+    hotspotC: g.hotspotC === null ? null : round1(g.hotspotC + 3 * wave(n, 11, i * 3)),
+    powerW: g.powerW === null ? null : round1(g.powerW * (1 + 0.06 * wave(n, 9, i * 2))),
+    fanRpm: g.fanRpm === null ? null : Math.round(g.fanRpm + 90 * wave(n, 14, i)),
+    fanPct: g.fanPct === null ? null : Math.max(0, Math.round(g.fanPct + (g.fanPct > 0 ? 3 * wave(n, 14, i) : 0))),
+    voltageMv: g.voltageMv === null ? null : Math.round(g.voltageMv + 10 * wave(n, 12, i)),
+  }));
+}
+
+/** `disk_live`: the NVMe drives of `disk_info` only; `health` is null where that fixture's log is. */
+function buildDiskLive(n: number): DiskLive[] {
+  return buildDiskInfos()
+    .filter((d) => d.interface === "NVMe" && d.diskNumber !== null)
+    .map((d, i) => ({
+      diskNumber: d.diskNumber as number,
+      health:
+        d.nvmeLog === null
+          ? null
+          : {
+              ...d.nvmeLog,
+              compositeTempC: d.nvmeLog.compositeTempC === null ? null : Math.round(d.nvmeLog.compositeTempC + 3 * wave(n, 10, i * 4)),
+              tempSensors: d.nvmeLog.tempSensors.map((t, k) => ({ ...t, tempC: t.tempC === null ? null : Math.round(t.tempC + 3 * wave(n, 10, i * 4 + k + 1)) })),
+            },
+    }));
 }
 
 const DRIVES: DriveInfo[] = [
@@ -2380,6 +2461,10 @@ type Handler = (args: Record<string, unknown> | undefined) => unknown;
 const LEGAL_TEXT = buildLegalText();
 let loadCalls = 0;
 let networkCalls = 0;
+let cpuLiveCalls = 0;
+let memoryLiveCalls = 0;
+let gpuLiveCalls = 0;
+let diskLiveCalls = 0;
 const PROCESSES = buildProcesses();
 
 const HANDLERS: Record<string, Handler> = {
@@ -2405,6 +2490,10 @@ const HANDLERS: Record<string, Handler> = {
   cpu_details: () => buildCpuDetails(),
   memory_details: () => buildMemoryDetails(),
   gpu_details: () => buildGpuDetails(),
+  cpu_live: () => buildCpuLive(cpuLiveCalls++),
+  memory_live: () => buildMemoryLive(memoryLiveCalls++),
+  gpu_live: () => buildGpuLive(gpuLiveCalls++),
+  disk_live: () => buildDiskLive(diskLiveCalls++),
   defrag_status: () => DEFRAG_IDLE,
   network_status: () => buildNetwork(networkCalls++),
   list_cleanup_categories: () => CLEANUP_CATEGORIES,
@@ -2506,9 +2595,13 @@ let inflight = 0;
 let lastActivity = performance.now();
 
 /** Under fast=<n> the live polls fire every ~100 ms and would keep the page from ever looking settled: they are not tracked. */
-const UNTRACKED = FAST > 1 ? new Set(["system_load", "network_status"]) : new Set<string>();
+const UNTRACKED = FAST > 1 ? new Set(["system_load", "network_status", "cpu_live", "memory_live", "gpu_live", "disk_live"]) : new Set<string>();
+
+/** Every invoked command and how often (read by the harness's snapshot-poll audit). */
+const MOCK_CALLS: Record<string, number> = {};
 
 function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
+  MOCK_CALLS[cmd] = (MOCK_CALLS[cmd] ?? 0) + 1;
   const handler = HANDLERS[cmd];
   const tracked = !UNTRACKED.has(cmd);
   if (tracked) {
@@ -2539,10 +2632,12 @@ function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknow
 }
 
 type TauriWindow = Window & {
+  __mockCalls?: Record<string, number>;
   __TAURI_INTERNALS__?: unknown;
   __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown;
 };
 const w = window as TauriWindow;
+w.__mockCalls = MOCK_CALLS;
 w.__TAURI_INTERNALS__ = {
   invoke: mockInvoke,
   transformCallback(cb: (data: unknown) => void) {

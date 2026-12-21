@@ -6,7 +6,7 @@ import { kvRows, type LoadSeries } from "../../lib/hardwareModel";
 import { niceMax } from "../../lib/history";
 import { gpuIdentityRows, gpuSensorReadings, type LiveRead } from "../../lib/hwDetailsModel";
 import { gpuRows } from "../../lib/specsText";
-import { HwView, Readings, readStatus } from "./HwParts";
+import { HwView, Readings, liveStatus } from "./HwParts";
 
 const GB = 1024 ** 3;
 const percent = (v: number) => `${Math.round(v)}%`;
@@ -19,11 +19,13 @@ type Props = {
   series: LoadSeries;
   /** The on-demand graphics card sensors (one entry per card). */
   details: LiveRead<GpuSensors[]>;
+  /** "Live" / "Read at …" of the live sample laid over `details`; null before the first one. */
+  liveText: string | null;
 };
 
 /** One "Sensors" card per graphics card (the card's name is added when there are several). */
-function SensorCards({ details }: { details: LiveRead<GpuSensors[]> }) {
-  const status = readStatus(details);
+function SensorCards({ details, liveText }: { details: LiveRead<GpuSensors[]>; liveText: string | null }) {
+  const status = liveStatus(details, liveText);
   if (details.error !== null || details.data === null || details.data.length === 0) {
     return (
       <Card title="Sensors" status={status} headingLevel={3} data-card="gpu-sensors">
@@ -49,7 +51,7 @@ function SensorCards({ details }: { details: LiveRead<GpuSensors[]> }) {
   );
 }
 
-export default function GpuView({ specs, load, series, details }: Props): JSX.Element {
+export default function GpuView({ specs, load, series, details, liveText }: Props): JSX.Element {
   const warn = load !== null && load.gpuPercent !== null && Math.round(load.gpuPercent) >= 90;
   const dash = (f: (l: SystemLoad) => string) => (load === null ? "…" : f(load));
   const now = [
@@ -87,7 +89,7 @@ export default function GpuView({ specs, load, series, details }: Props): JSX.El
           <LineChart label="VRAM used" series={series.gpuVram} max={vramMax} format={gigabytes} empty="—" />
         </>
       }
-      sensors={<SensorCards details={details} />}
+      sensors={<SensorCards details={details} liveText={liveText} />}
       info={cards}
     />
   );

@@ -8,6 +8,11 @@
 //
 // --only <substring>   run only the SHOTS / AUDITS whose name contains the substring
 // --audit-only         run only AUDITS (no PNGs written)
+//
+// Snapshot-poll audit: every job also reads window.__mockCalls (mock.ts counts each invoked command). A job fails with
+// SNAPSHOTPOLL <command> <count> when cpu_details, gpu_details, memory_details or disk_info ran more than SNAPSHOT_LIMIT times
+// (those four are requested on tab open, page re-open and Refresh only, never on a timer; a job may carry its own `snapshotLimit`),
+// and with MEMLIVE <count> when an elevated:0 job called memory_live more than once (memory stops polling once it knows the sensors are unavailable).
 
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -21,6 +26,9 @@ import { fileURLToPath } from "node:url";
 // What to capture. Plain data: add pages or shots by adding lines. `fast: <n>` runs the page's timers of 1 s or more n times faster (see mock.ts).
 //   steps: see mock.ts (nav:<pageId, System sub-page id or Storage sub-page id> | click:<css> | context:<css> | scroll:<css|auto>:<px> | show:<css> | type:<css>|<text> | select:<css>|<value> | wait:<ms> | emit:displayConfirm | css:<rule>)
 // ---------------------------------------------------------------------------------------------
+
+const SNAPSHOT_COMMANDS = ["cpu_details", "gpu_details", "memory_details", "disk_info"];
+const SNAPSHOT_LIMIT = 3;
 
 // Storage and Cleanup flows, shared by shots and audits. The scan mock reports "running" once, then "done" 500 ms later.
 const SCAN = "click:.drive-card .button.primary";
@@ -103,8 +111,8 @@ export const SHOTS = [
   { name: "overview-gpu-none", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];show:[data-card="gpu-sensors"]', width: 900, height: 560, fast: 20, gpu: "none" },
   { name: "overview-memory", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 1400, height: 900, fast: 20 },
   { name: "overview-memory", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 900, height: 560, fast: 20 },
-  { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"]', width: 1400, height: 900, fast: 20 },
-  { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"]', width: 900, height: 560, fast: 20 },
+  { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"];wait:1200', width: 1400, height: 900, fast: 20 },
+  { name: "overview-disk", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"];wait:1200', width: 900, height: 560, fast: 20 },
   { name: "overview-net", steps: 'nav:dashboard;wait:3500;click:[data-hw="net:7"]', width: 1400, height: 900, fast: 20 },
   { name: "overview-net", steps: 'nav:dashboard;wait:3500;click:[data-hw="net:7"]', width: 900, height: 560, fast: 20 },
   { name: "overview-memory-modules", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"];show:.hw-table-wrap', width: 640, height: 720, fast: 20 },
@@ -137,6 +145,11 @@ export const SHOTS = [
   { name: "overview-board", steps: 'nav:dashboard;wait:3500;click:[data-hw="board"]', width: 900, height: 560, fast: 20 },
   { name: "overview-standard-user", steps: "nav:dashboard;wait:3500", width: 900, height: 560, elevated: 0, fast: 20 },
   { name: "overview-memory-standard-user", steps: 'nav:dashboard;wait:3500;click:[data-hw="memory"]', width: 900, height: 560, elevated: 0, fast: 20 },
+  // Live figures that never arrive: the snapshot's figures stay and the status keeps the snapshot's "Read at" time (busy / failed samples are held back, a rejected call counts as a held tick).
+  { name: "overview-cpu-sensors-live-busy", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 1400, height: 900, fast: 20, live: "busy" },
+  { name: "overview-cpu-sensors-live-failed", steps: 'nav:dashboard;wait:3500;show:[data-card="cpu-sensors"]', width: 1400, height: 900, fast: 20, live: "failed" },
+  { name: "overview-gpu-sensors-live-error", steps: 'nav:dashboard;wait:3500;click:[data-hw="gpu"];wait:1500;show:[data-card="gpu-sensors"]', width: 1400, height: 900, fast: 20, fail: "gpu_live" },
+  { name: "overview-disk-live-error", steps: 'nav:dashboard;wait:3500;click:[data-hw="disk:0"];wait:2500', width: 1400, height: 900, fast: 20, fail: "disk_live" },
   { name: "overview-errors", steps: "nav:dashboard;wait:2600", width: 900, height: 560, fail: "system_specs,list_tweaks,recent_cleanups,recent_startup_changes,network_status" },
   { name: "storage", steps: "nav:storage", width: 1400, height: 900 },
   { name: "storage", steps: "nav:storage", width: 900, height: 560 },
@@ -610,7 +623,7 @@ function pngSize(buf) {
 const unmocked = new Set();
 
 /** Loads one harness URL at one size, waits for the driver, returns audit data and (optionally) a PNG. */
-async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "", install = "" }, wantPng) {
+async function runJob({ steps, width, height, scheme = "light", elevated = 1, mcp = "on", fail = "", fast = 1, gpu = "", sensors = "", live = "", install = "" }, wantPng) {
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   const notes = [];
@@ -630,7 +643,7 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors, install })}`;
+    const url = `${origin}/shots/index.html?${new URLSearchParams({ steps, scheme, elevated: String(elevated), mcp, fail, fast: String(fast), gpu, sensors, live, install })}`;
     await cdp.send("Page.navigate", { url });
     const evalStr = async (expr) => (await cdp.send("Runtime.evaluate", { expression: expr, returnByValue: true })).result.value;
     await waitFor(async () => (await evalStr("document.documentElement.dataset.shotsReady")) === "1", "the page driver (data-shots-ready)", 30000);
@@ -641,7 +654,8 @@ async function runJob({ steps, width, height, scheme = "light", elevated = 1, mc
     );
     let error = data.e;
     if (!error && scheme === "dark" && data.s !== "dark") error = "prefers-color-scheme: dark did not apply";
-    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, contentScroll: data.c, tabsMore: data.m, error, notes };
+    const calls = JSON.parse((await evalStr("JSON.stringify(window.__mockCalls ?? {})")) ?? "{}");
+    const out = { hscroll: JSON.parse(data.h), docScroll: data.d, contentScroll: data.c, tabsMore: data.m, error, notes, calls };
     if (wantPng) {
       const shot = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
       out.png = Buffer.from(shot.data, "base64");
@@ -688,7 +702,7 @@ async function main() {
   const results = [];
   for (const e of todo) {
     const { width, height } = e.job;
-    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, contentScroll: false, tabsMore: false, error: null };
+    const rec = { name: e.name, width, height, hscroll: [], docScroll: false, contentScroll: false, tabsMore: false, error: null, poll: null };
     let status = "ok";
     try {
       const r = await runJob(e.job, e.png);
@@ -697,6 +711,10 @@ async function main() {
       rec.tabsMore = r.tabsMore;
       rec.contentScroll = r.contentScroll;
       rec.error = r.error;
+      const limit = e.job.snapshotLimit ?? SNAPSHOT_LIMIT;
+      const over = SNAPSHOT_COMMANDS.find((c) => (r.calls[c] ?? 0) > limit);
+      if (over) rec.poll = `SNAPSHOTPOLL ${over} ${r.calls[over]}`;
+      else if (e.job.elevated === 0 && (r.calls.memory_live ?? 0) > 1) rec.poll = `MEMLIVE ${r.calls.memory_live}`;
       if (e.png && !r.error) {
         const size = pngSize(r.png);
         if (size.width !== width || size.height !== height) {
@@ -711,19 +729,20 @@ async function main() {
       else if (height >= 560 && rec.contentScroll) status = "FILLSCROLL";
       else if (rec.docScroll) status = "DOCSCROLL";
       else if (width >= 900 && rec.tabsMore) status = "MORE";
+      else if (rec.poll) status = rec.poll.split(" ")[0];
       if (r.notes.length > 0 && status !== "ERROR") process.stdout.write(`  page exceptions: ${r.notes.slice(0, 2).join(" | ")}\n`);
     } catch (err) {
       rec.error = err instanceof Error ? err.message : String(err);
       status = "ERROR";
     }
     results.push(rec);
-    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : status === "FILLSCROLL" ? "  the page area (main.content) scrolls on a fill-layout page" : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all eight tabs must fit from 900 px up)" : "";
+    const extra = rec.error ? `  ${rec.error}` : rec.hscroll.length ? `  ${rec.hscroll.map((o) => `${o.sel} ${o.scrollWidth}>${o.clientWidth}`).join("; ")}` : status === "FILLSCROLL" ? "  the page area (main.content) scrolls on a fill-layout page" : rec.docScroll ? "  the document scrolls (it must never: the shell is one window tall)" : status === "MORE" ? "  the tab bar shows its More button (all eight tabs must fit from 900 px up)" : rec.poll ? `  ${rec.poll}` : "";
     process.stdout.write(`${status.padEnd(7)} ${e.label}${extra}\n`);
   }
 
   writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(results, null, 2) + "\n");
   if (unmocked.size > 0) process.stdout.write(`unmocked commands seen: ${[...unmocked].join(", ")}\n`);
-  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || (r.height >= 560 && r.contentScroll) || r.docScroll || (r.width >= 900 && r.tabsMore)).length;
+  const bad = results.filter((r) => r.error || r.hscroll.length > 0 || (r.height >= 560 && r.contentScroll) || r.docScroll || (r.width >= 900 && r.tabsMore) || r.poll).length;
   process.stdout.write(`${results.length - bad} of ${results.length} clean; audit written to ${path.relative(process.cwd(), path.join(outDir, "audit.json"))}\n`);
   return bad > 0 ? 1 : 0;
 }
