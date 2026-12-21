@@ -29,6 +29,7 @@ import {
   applyStatusSample,
   createLiveGate,
   emptyLive,
+  gpuLivePolls,
   isNvmeDisk,
   liveStatusText,
   memoryPollStops,
@@ -330,7 +331,7 @@ export default function Dashboard({ active, elevated }: Props) {
   const diskList = specs.data?.disks ?? [];
   const selectedInfo = kind === "disk" ? infoForDisk(diskInfos.data, diskList, selectedTab.index) : null;
   const cpuPolling = active && kind === "cpu";
-  const gpuPolling = active && kind === "gpu";
+  const gpuPolling = active && kind === "gpu" && gpuLivePolls(gpuDetails.data);
   const memoryPolling = active && kind === "memory" && !memoryPollStops(memoryLive.data?.sensorStatus ?? memoryDetails.data?.sensorStatus);
   const diskPolling = active && kind === "disk" && isNvmeDisk(selectedInfo);
   // `immediate: false`: the snapshot requested on tab open is the first frame, the first live call follows one interval later.
@@ -466,7 +467,7 @@ export default function Dashboard({ active, elevated }: Props) {
           load={load.data}
           series={loadSeries}
           details={{ ...gpuDetails, data: mergeGpus(gpuDetails.data, gpuLive.data) }}
-          liveText={snapshotShown(gpuDetails) ? liveStatusText(gpuLive, gpuPolling) : null}
+          liveText={snapshotShown(gpuDetails) && gpuLivePolls(gpuDetails.data) ? liveStatusText(gpuLive, gpuPolling) : null}
         />
       );
       break;

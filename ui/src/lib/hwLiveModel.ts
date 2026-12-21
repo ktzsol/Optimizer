@@ -216,6 +216,11 @@ export function memoryPollStops(status: SensorAccess | null | undefined): boolea
   return status === "unsupported" || status === "notElevated";
 }
 
+/** Graphics card figures are polled only while the snapshot lists at least one card (none yet, a failed first read, or an empty list: no poll). */
+export function gpuLivePolls(snapshot: readonly unknown[] | null | undefined): boolean {
+  return snapshot != null && snapshot.length > 0;
+}
+
 /** Only NVMe drives are polled (a SATA read goes through SMART and can spin up a sleeping drive). */
 export function isNvmeDisk(info: DiskInfo | null): boolean {
   return info !== null && info.diskNumber !== null && (info.interface ?? "").trim().toLowerCase() === "nvme";

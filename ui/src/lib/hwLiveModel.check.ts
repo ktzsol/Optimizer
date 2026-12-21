@@ -19,6 +19,7 @@ import {
   mergeMemory,
   mergeSmu,
   memoryPollStops,
+  gpuLivePolls,
   SNAPSHOT_BUSY_RETRY,
   snapshotRetryDue,
   staleDiskLive,
@@ -345,6 +346,15 @@ const status = (sensorStatus: SensorAccess): CpuLive => cpuLive({ sensorStatus }
     [undefined, false],
   ];
   for (const [st, want] of stops) assert.equal(memoryPollStops(st), want);
+}
+
+// --- gpuLivePolls
+{
+  assert.equal(gpuLivePolls(null), false);
+  assert.equal(gpuLivePolls(undefined), false);
+  assert.equal(gpuLivePolls([]), false);
+  assert.equal(gpuLivePolls([{}]), true);
+  assert.equal(gpuLivePolls([{}, {}]), true);
 }
 
 // --- snapshotRetryDue

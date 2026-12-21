@@ -12,7 +12,8 @@
 // Snapshot-poll audit: every job also reads window.__mockCalls (mock.ts counts each invoked command). A job fails with
 // SNAPSHOTPOLL <command> <count> when cpu_details, gpu_details, memory_details or disk_info ran more than SNAPSHOT_LIMIT times
 // (those four are requested on tab open, page re-open and Refresh only, never on a timer; a job may carry its own `snapshotLimit`),
-// and with MEMLIVE <count> when an elevated:0 job called memory_live more than once (memory stops polling once it knows the sensors are unavailable).
+// and with MEMLIVE <count> when an elevated:0 job called memory_live more than once (memory stops polling once it knows the sensors are unavailable),
+// and with GPULIVE <count> when a gpu: "none" job (no graphics card in the snapshot) called gpu_live at all (no card, no poll).
 
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -722,6 +723,7 @@ async function main() {
       const over = SNAPSHOT_COMMANDS.find((c) => (r.calls[c] ?? 0) > limit);
       if (over) rec.poll = `SNAPSHOTPOLL ${over} ${r.calls[over]}`;
       else if (e.job.elevated === 0 && (r.calls.memory_live ?? 0) > 1) rec.poll = `MEMLIVE ${r.calls.memory_live}`;
+      else if (e.job.gpu === "none" && (r.calls.gpu_live ?? 0) > 0) rec.poll = `GPULIVE ${r.calls.gpu_live}`;
       if (e.png && !r.error) {
         const size = pngSize(r.png);
         if (size.width !== width || size.height !== height) {
